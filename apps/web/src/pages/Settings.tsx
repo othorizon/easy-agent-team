@@ -1,3 +1,4 @@
+import { PortalSettings } from './PortalSettings';
 import { GithubSettings } from './GithubSettings';
 import { FeishuSettings } from './FeishuSettings';
 import type {
@@ -52,7 +53,7 @@ import { RegistrationSettingsCard } from './RegistrationSettings';
 
 const NONE = '__none__';
 const categories = [
-  { group: '账号管理', items: [{ id: 'registration', label: '注册与登录', icon: LockKeyhole }] },
+  { group: '账号管理', items: [{ id: 'registration', label: '注册与登录', icon: LockKeyhole }, { id: 'portal', label: '门户 OIDC', icon: Network }] },
   { group: '消息通知', items: [{ id: 'feishu', label: '飞书通知', icon: Bell }] },
   {
     group: 'AI 与模型',
@@ -167,6 +168,7 @@ export function SettingsPage() {
           {mounted.map((id) => (
             <div key={id} hidden={active !== id} data-settings-panel={id}>
               {id === 'registration' && <RegistrationSettingsCard />}
+              {id === 'portal' && <PortalSettings />}
               {id === 'platform-ai' && <AiSettingsCard active={active === id} />}
               {id === 'llm-gateway' && <LlmGatewaySettingsCard active={active === id} />}
               {id === 'oss' && <OssSettingsCard active={active === id} />}

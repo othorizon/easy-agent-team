@@ -398,61 +398,65 @@ export class SkillsService {
    * 推送只负责内容。此前这里会把推送者自动订阅上去，副作用是「退订自己的 skill → 推个新版本
    * → 又被订阅回来」，用户的退订意愿留不住。作者要本地也有一份，自行 eat skill subscribe 一次。
    */
-  async push(user: AuthUser, dto: PushSkillRequest): Promise<SkillDetail> {
+  async push(user: AuthUser, dto: PushSkillRequest, createOnly = false): Promise<SkillDetail> {
     const problem = this.validatePayload(dto);
     if (problem) throw new BadRequestException({ error: 'VALIDATION_FAILED', message: problem });
     if (dto.slug === PLATFORM_GUIDE_SLUG) {
       throw new BadRequestException({ error: 'VALIDATION_FAILED', message: `${PLATFORM_GUIDE_SLUG} 是平台内置 skill 的保留名` });
     }
 
-    const existing = (await this.db.select().from(skills).where(eq(skills.slug, dto.slug)).limit(1))[0];
-    if (existing && !this.canManage(existing, user)) {
-      throw new ForbiddenException({ error: 'FORBIDDEN', message: `Skill ${dto.slug} 已存在且属于他人，仅作者可推送新版本` });
-    }
-    // 元信息要能看到既有行：没传的字段保持原值，而不是被兜底值覆盖
-    const meta = this.resolveMeta(dto, existing);
-    let skill: SkillRow;
-    if (existing) {
-      skill = existing;
-    } else {
-      [skill] = await this.db
-        .insert(skills)
-        .values({
-          slug: dto.slug,
+    await this.db.transaction(async tx => {
+      const [existing] = await tx.select().from(skills).where(eq(skills.slug, dto.slug)).limit(1).for('update');
+      if (existing && createOnly) throw new ConflictException('同名 Skill 已存在，可到 Skill 页面查看或编辑');
+      if (existing && !this.canManage(existing, user)) {
+        throw new ForbiddenException({ error: 'FORBIDDEN', message: `Skill ${dto.slug} 已存在且属于他人，仅作者可推送新版本` });
+      }
+      const meta = this.resolveMeta(dto, existing);
+      let skill: SkillRow;
+      if (existing) {
+        skill = existing;
+      } else {
+        [skill] = await tx
+          .insert(skills)
+          .values({
+            slug: dto.slug,
+            name: meta.name,
+            description: meta.description,
+            ownerId: user.id,
+            visibility: dto.visibility ?? 'team',
+          })
+          .onConflictDoNothing({ target: skills.slug })
+          .returning();
+        if (!skill) throw new ConflictException('同名 Skill 已存在，请刷新后查看');
+      }
+
+      const nextVersion = skill.currentVersion + 1;
+      await tx.insert(skillVersions).values({
+        skillId: skill.id,
+        version: nextVersion,
+        content: dto.content,
+        files: dto.files,
+        changelog: dto.changelog,
+        createdBy: user.id,
+      });
+      await tx
+        .update(skills)
+        .set({
+          currentVersion: nextVersion,
           name: meta.name,
           description: meta.description,
-          ownerId: user.id,
-          visibility: dto.visibility ?? 'team',
+          ...(dto.visibility ? { visibility: dto.visibility } : {}),
+          updatedAt: new Date(),
         })
-        .returning();
-    }
+        .where(eq(skills.id, skill.id));
 
-    const nextVersion = skill.currentVersion + 1;
-    await this.db.insert(skillVersions).values({
-      skillId: skill.id,
-      version: nextVersion,
-      content: dto.content,
-      files: dto.files,
-      changelog: dto.changelog,
-      createdBy: user.id,
-    });
-    await this.db
-      .update(skills)
-      .set({
-        currentVersion: nextVersion,
-        name: meta.name,
-        description: meta.description,
-        ...(dto.visibility ? { visibility: dto.visibility } : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(skills.id, skill.id));
-
-    await this.audit.record({
-      actorId: user.id,
-      action: existing ? 'skill.version_pushed' : 'skill.created',
-      targetType: 'skill',
-      targetId: skill.id,
-      meta: { slug: dto.slug, version: nextVersion },
+      await this.audit.record({
+        actorId: user.id,
+        action: existing ? 'skill.version_pushed' : 'skill.created',
+        targetType: 'skill',
+        targetId: skill.id,
+        meta: { slug: dto.slug, version: nextVersion },
+      }, tx);
     });
     return this.detail(user, dto.slug);
   }

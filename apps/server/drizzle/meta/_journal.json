@@ -358,6 +358,20 @@
       "when": 1794219060525,
       "tag": "0050_oss_identity_migration",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1796046361907,
+      "tag": "0051_casdoor_portal",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1796046789498,
+      "tag": "0052_portal_settings",
+      "breakpoints": true
     }
   ]
 }

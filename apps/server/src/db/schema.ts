@@ -1405,3 +1405,30 @@ export const ossMigrationResults = pgTable('oss_migration_result', {
   attempts: integer('attempts').notNull().default(0),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const portalApps = pgTable('portal_app', {
+  id: uuid('id').primaryKey(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id),
+  name: text('name').notNull(),
+  description: text('description').notNull(),
+  logo: text('logo').notNull(),
+  loginUrl: text('login_url').notNull(),
+  redirectUri: text('redirect_uri').notNull(),
+  clientType: text('client_type').notNull(),
+  secret: text('secret').notNull(),
+  requiresApproval: boolean('requires_approval').notNull(),
+  synced: boolean('synced').notNull().default(false),
+  retryAt: timestamp('retry_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const portalOidcState = pgTable('portal_oidc_state', {
+  key: text('key').primaryKey(),
+  model: text('model').notNull(),
+  payload: jsonb('payload').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+}, t => [index('portal_oidc_expiry').on(t.expiresAt)]);
+
+export const portalSettings = pgTable('portal_settings', {
+  id: integer('id').primaryKey(),
+  configuration: text('configuration').notNull(),
+});

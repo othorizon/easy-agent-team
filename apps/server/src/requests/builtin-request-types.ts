@@ -1,3 +1,4 @@
+import { portalAccessType } from "../portal/access";
 import { AliyunRequests } from '../aliyun/aliyun-requests';
 import { ConflictException, type Provider } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
@@ -14,6 +15,7 @@ export const builtinRequestTypes: Provider = {
   inject: [AccessRequestsService, McpConfigsService, DbsService, OssService, AppsService, AuditService, DbAccessRequests, AliyunRequests],
   useFactory(env: AccessRequestsService, mcp: McpConfigsService, dbs: DbsService, oss: OssService, apps: AppsService, audit: AuditService, dbAccess: DbAccessRequests, aliyun: AliyunRequests) {
     const types = new RequestTypes();
+    types.register(portalAccessType);
     types.register(dbAccess.type());
     types.register(aliyun.type());
     const legacy = (name: string, target: string, resource = false) => async ({ row, user }: RequestAction) => audit.record({
