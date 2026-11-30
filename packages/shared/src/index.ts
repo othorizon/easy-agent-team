@@ -36,3 +36,4 @@ export * from './feishu-app.js';
 export * from './notification.js';
 export * from './db-access.js';
 export * from './aliyun.js';
+export * from './portal';

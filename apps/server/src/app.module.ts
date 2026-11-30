@@ -1,3 +1,4 @@
+import { PortalModule } from './portal/portal.module';
 import { RequestsModule } from './requests/requests.module';
 import { AliyunModule } from './aliyun/aliyun.module';
 import { GithubModule } from './github/github.module';
@@ -30,6 +31,7 @@ import { LlmGatewayModule } from './llm-gateway/llm-gateway.module';
 @Module({
   imports: [
     DbModule,
+    PortalModule,
     AliyunModule,
     RequestsModule,
     AuditModule,

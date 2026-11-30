@@ -11,6 +11,12 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': 'http://localhost:3000',
+      '/oidc/': 'http://localhost:3000',
+      '/portal/authorize/': {
+        target: 'http://localhost:3000',
+        // The browser opens the React route with GET and posts the cookie-bound interaction to EAT.
+        bypass: (request) => request.method === 'GET' ? '/index.html' : undefined,
+      },
     },
   },
 });

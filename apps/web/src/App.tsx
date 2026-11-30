@@ -64,6 +64,8 @@ import { UsersPage } from './pages/Users';
 import { FoliosPage, FolioDetailPage, FolioAuthorizePage } from './pages/Folios';
 import { FolioCommentPanelPage, FolioCommentLoginPage } from './pages/FolioComments';
 
+import { PortalPage, PortalAuthorizePage } from './pages/Portal';
+
 interface NavItem {
   to: string;
   label: string;
@@ -103,6 +105,7 @@ const NAV_GROUPS: NavGroup[] = [
       { to: '/aliyun', label: '阿里云权限', icon: ShieldCheck },
       { to: '/llm-gateway', label: 'LLM API 网关', icon: Network },
       { to: '/apps', label: '应用', icon: Rocket },
+      { to: '/portal', label: '门户', icon: LayoutGrid },
       { to: '/folios', label: 'Folio', icon: Files },
     ],
   },
@@ -232,9 +235,11 @@ function Shell({ children }: { children: React.ReactNode }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const approvalCount=useQuery({queryKey:['requests','nav-count'],queryFn:()=>api<ApprovalRequestPage>('GET','/api/requests?scope=inbox&pageSize=1'),refetchInterval:30000});
   const aliyun = useQuery({ queryKey: ['aliyun', 'status'], queryFn: () => api<AliyunAvailability>('GET', '/api/aliyun/status') });
+  const portal = useQuery({ queryKey: ['portal', 'status'], queryFn: () => api<{enabled: boolean}>('GET', '/api/portal/status') });
   const groups: NavGroup[] = [...NAV_GROUPS.map((group) => ({
     ...group,
     items: group.items
+      .filter((item) => item.to !== '/portal' || portal.data?.enabled)
       .filter((item) => item.to !== '/aliyun' || aliyun.data?.available)
       .map((item) => item.to === '/requests' ? { ...item, count: approvalCount.data?.pendingCount } : item),
   })), {
@@ -333,6 +338,8 @@ export function App() {
       <Route path="/db/:id" element={<RequireAuth><DbAssignmentDetailPage /></RequireAuth>} />
       <Route path="/apps" element={<RequireAuth><AppsPage /></RequireAuth>} />
       <Route path="/apps/:slug" element={<RequireAuth><AppDetailPage /></RequireAuth>} />
+      <Route path="/portal" element={<RequireAuth><PortalPage /></RequireAuth>} />
+      <Route path="/portal/authorize/:uid" element={<RequireAuth><PortalAuthorizePage /></RequireAuth>} />
       <Route path="/folios" element={<RequireAuth><FoliosPage /></RequireAuth>} />
       <Route path="/folios/authorize" element={<RequireAuth><FolioAuthorizePage /></RequireAuth>} />
       <Route path="/folios/:slug" element={<RequireAuth><FolioDetailPage /></RequireAuth>} />
