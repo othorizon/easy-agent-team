@@ -25,7 +25,7 @@ description: 给业务应用接入 EAT 门户统一登录时使用。涵盖应�
 
 ## 通过 EAT CLI 登记和维护应用
 
-在开发者自己的 EAT 登录态下运行 \`eat whoami\`，首次使用时运行 \`eat login --server <EAT地址>\`。用 \`eat portal --help\` 确认当前 CLI 支持门户命令（0.17.0 起）。旧版本可以运行 \`eat self-update\`；如果目标平台还未分发新版，可以使用下方 HTTP 接口或网页流程。
+在开发者自己的 EAT 登录态下运行 \`eat whoami\`，首次使用时运行 \`eat login --server <EAT地址>\`。用 \`eat portal --help\` 确认当前 CLI 支持门户命令（0.17.0 起）。旧版本可以运行 \`eat self-update\`。如果目标平台还未分发新版，可在 EAT 门户网页登记。
 
 1. 运行 \`eat portal list\`，按 Owner、登录入口和回调地址核对已有登记。已有应用沿用其 id。首次注册前请确认业务应用的域名、回调路径和访问策略。
 2. 将以下完整配置保存为 portal.json，替换示例地址。loginUrl 是卡片打开的业务应用登录入口，redirectUri 是业务应用处理授权码的回调。description 和 logo 可以填空字符串。服务端应用使用 confidential，纯前端或原生应用使用 public。requiresApproval 为 true 时由当前 Owner 审批。
@@ -45,10 +45,6 @@ description: 给业务应用接入 EAT 门户统一登录时使用。涵盖应�
 3. 运行 \`eat portal register --file portal.json\`，保存返回的 id。命令也接受 \`--file -\` 从标准输入读取 JSON。如果注册请求中断，先重新查询列表核对结果，避免重复登记。
 4. Owner 运行 \`eat portal credentials <id> --wait --out <新文件路径>\`，将路径选在仓库外。命令等待同步并创建私密 JSON 文件，包含 issuer、clientId，服务端应用还包含 clientSecret。将参数交给应用的密钥管理，避免将凭证输出到 Agent 对话或提交到 Git。超时后用同一 id 重试此命令。
 5. 更改回调、名称或访问方式时，保留其他字段，运行 \`eat portal update <id> --file portal.json\`，再查询同步状态。
-
-### 直接调用 EAT API
-
-所有管理请求以开发者的 EAT 平台地址为基址，发送 \`Authorization: Bearer <个人 EAT Token>\`。\`GET /api/portal/apps\` 返回数组。\`POST /api/portal/apps\` 以 application/json 发送上面的完整对象并返回 id。\`PATCH /api/portal/apps/<id>\` 使用相同的完整对象。等列表中对应 id 的 synced 为 true 后，Owner 调用 \`GET /api/portal/apps/<id>/credentials\`。业务应用使用返回的 Casdoor issuer 完成下面的登录流程。
 
 ## 实现登录与回调
 
