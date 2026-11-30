@@ -42,6 +42,7 @@ import { sync } from './commands/sync.js';
 import { configGet, configList, configSet, configUnset } from './commands/config.js';
 import { startMcpServer } from './mcp.js';
 import { flushUpdateNotice } from './update.js';
+import { registerPortalCommands } from './commands/portal.js';
 import { registerFolioCommands } from './commands/folio.js';
 import { registerLlmCommands } from './commands/llm.js';
 
@@ -68,6 +69,7 @@ program.command('whoami').description('查看当前登录身份').action(whoami)
 registerNotifyCommands(program);
 registerRequestCommands(program);
 registerFolioCommands(program);
+registerPortalCommands(program);
 registerLlmCommands(program);
 
 const env = program.command('env').description('环境变量：建环境、写变量、推送 / 拉取、注入运行、申请权限');
