@@ -5,6 +5,7 @@
 | 分组 | 分类 | 配置内容 | 直达地址 |
 |---|---|---|---|
 | 账号管理 | 注册与登录 | 开放注册、邮箱后缀、强制个人简介和飞书通知 | `/settings?section=registration` |
+| 账号管理 | 门户 OIDC | Casdoor 连接、员工组织、管理客户端与 EAT 上游客户端、接入 Skill（见[应用门户](portal-oidc.md)） | `/settings?section=portal` |
 | 消息通知 | 飞书通知 | 通知渠道、自建应用与绑定 | `/settings?section=feishu` |
 | 资源存储 | OSS 存储 | Bucket、管理凭证、启用检查与身份迁移 | `/settings?section=oss` |
 | 资源存储 | 阿里云接入 | 云账号管理凭证、暂停、清理与重试 | `/settings?section=aliyun` |

@@ -170,6 +170,17 @@ eat notify send --all --title '维护通知' --body-file ./notice.md --dry-run
 | 开放注册 | 管理员开关 + 允许的邮箱后缀白名单，注册后即登录，无审批流程 |
 | 设备码登录 | `eat login` 生成设备码 → 浏览器授权页确认，CLI 凭证写入 `~/.eat/credentials.json`；AI 代为登录时用 `eat login --no-wait` 发起、`eat login --status` 领取，不阻塞会话 |
 
+### 应用门户（统一登录）
+
+可选模块，默认关闭。部署与配置见[应用门户](portal-oidc.md)。
+
+| 能力 | 说明 |
+|---|---|
+| EAT 账号单点登录 | EAT 作为 OIDC 身份提供方接入自建的 Casdoor，员工首次登录门户或业务应用时自动建号，密码只在 EAT 校验，不需要另外注册 |
+| 应用登记 | 成员在控制台「门户」或 `eat portal register` 登记业务应用，平台在 Casdoor 生成专用 OIDC 客户端，owner 用 `eat portal credentials` 领取接入参数 |
+| 访问审批 | 应用可设为需要 owner 审批，员工在门户申请，批准结果同步为 Casdoor 登录许可；管理员可转让应用 owner |
+| 接入 Skill | 管理员一键发布 `eat-portal-login`，指导开发者的 Agent 完成登记与 OIDC 回调实现 |
+
 ### 三端接入
 
 上述各模块的能力，在以下入口均可使用（同一套账号与权限）：

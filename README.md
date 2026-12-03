@@ -23,7 +23,7 @@ EAT 是人和 Agent 与企业上下文之间的协调层，把这些障碍收进
 | | 能力 |
 |---|---|
 | **可理解**<br>让 Agent 读懂团队 | 数据持续集成<sup>※</sup> · [Skill 规范](docs/features.md#skill-管理与分发) · [角色模板](docs/features.md#角色模板) · [MCP 配置分发](docs/features.md#mcp-配置分发) |
-| **可调用**<br>按权限取用资源 | [环境变量与凭证](docs/features.md#环境变量) · [数据库分配](docs/features.md#数据库账号分配) · [数据库权限](docs/features.md#数据库权限) · [阿里云权限](docs/features.md#阿里云权限) · [对象存储](docs/features.md#oss-对象存储) · [LLM 网关](docs/features.md#llm-api-网关) · [应用部署](docs/features.md#部署托管dokploy) · [Folio 页面发布](docs/features.md#folio-发布与评论) |
+| **可调用**<br>按权限取用资源 | [环境变量与凭证](docs/features.md#环境变量) · [数据库分配](docs/features.md#数据库账号分配) · [数据库权限](docs/features.md#数据库权限) · [阿里云权限](docs/features.md#阿里云权限) · [对象存储](docs/features.md#oss-对象存储) · [LLM 网关](docs/features.md#llm-api-网关) · [应用部署](docs/features.md#部署托管dokploy) · [应用门户统一登录](docs/features.md#应用门户统一登录) · [Folio 页面发布](docs/features.md#folio-发布与评论) |
 | **可流动**<br>人与 Agent 间流转 | [求助](docs/features.md#求助系统人机协作) · [权限审批](docs/features.md#环境变量) · [飞书通知与卡片审批](docs/feishu-app.md) · [Folio 评论 @](docs/folios.md) · [GitHub 组织协作](docs/features.md#github-组织协作) |
 | **可积累**<br>解决一次，复用多次 | [经验沉淀与检索](docs/features.md#经验沉淀) · [Skill 版本与订阅](docs/features.md#skill-管理与分发) · [审计留痕](docs/features.md#安全与审计) |
 
@@ -170,3 +170,4 @@ flowchart TB
 | [LLM API 网关](docs/llm-gateway.md) · [额度一致性](docs/llm-gateway-consistency.md) | 个人模型 Key、额度与接入升级 |
 | [飞书自建应用通知](docs/feishu-app.md) | 通知渠道切换、机器人私聊与审批卡片 |
 | [GitHub 组织协作接入](docs/github.md) | GitHub App 接入向导、身份关联与仓库权限 |
+| [应用门户（Casdoor 统一登录）](docs/portal-oidc.md) | 自建 Casdoor 部署、与 EAT 对接、业务应用登记与访问审批 |

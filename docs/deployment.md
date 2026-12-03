@@ -28,6 +28,7 @@
 | `EAT_MCP_GATEWAY_UPSTREAM_KEEPALIVE_MS` | | MCP 网关**到上游**那条连接的 TCP keepalive 空闲探测间隔（毫秒），默认 15000，**显式写 0 才关闭**。一次 `tools/call` 动辄几十秒，期间连接上一个字节都不动，路上的 NAT / 防火墙 / 云网关会按空闲表项超时把它**静默丢掉**（不发 RST 也不发 FIN），平台这端等到的是 `read ETIMEDOUT`、对外是一个 502。取值要明显小于路上最短的那个空闲回收时间。注意它只保得住连接层：若是上游那边的边缘网关对「一直没有响应体」的流有独立上限，得由上游在 SSE 流上发心跳才行 |
 | `EAT_KEEP_ALIVE_TIMEOUT_MS` | | 空闲 keep-alive 连接的保持时长（毫秒），默认 120000，生效值可从 `GET /api/health` 的 `keepAliveTimeoutMs` 读到。**必须大于前置反向代理回收空闲后端连接的时间**（Traefik / Go 默认 90 秒，nginx 与多数云 LB 常见 60 秒）。配小了会出现一个「代理以为连接还在、平台其实已经关了」的窗口，复用时撞上 FIN——带 body 的 POST 不会被重试，调用方直接拿到 **502 Bad Gateway**，而平台侧没有任何记录（请求根本没到）。典型受害者是两次请求隔得久的调用方（AI Agent 想一会儿再调一次工具），连着点的测试工具撞不上 |
 | `NODE_ENV` | | 镜像内已设为 `production`（生产模式下缺少 `EAT_KEK` 会拒绝启动） |
+| `EAT_PORTAL_*` | | 可选的应用门户（Casdoor 统一登录）连接配置：`EAT_PORTAL_ENABLED`、`EAT_PORTAL_CASDOOR_URL`、`EAT_PORTAL_ORGANIZATION`、`EAT_PORTAL_PROVIDER`、`EAT_PORTAL_CERT`、`EAT_PORTAL_MANAGER_ID` / `_SECRET`、`EAT_PORTAL_UPSTREAM_ID` / `_SECRET`。也可在控制台「系统设置 → 门户 OIDC」填写，控制台保存过的配置优先。Casdoor 部署与对接步骤见[应用门户](portal-oidc.md) |
 | `TZ` | | 服务进程时区。`Dockerfile_cn` 镜像内已设为 `Asia/Shanghai`（北京时间），根目录 `Dockerfile` 未设即 UTC；只影响日志时间戳等本地时间输出，数据库时间列均带时区、不受影响。运行时传 `TZ` 可覆盖镜像默认值 |
 
 ## 3. 在 Dokploy 上部署
