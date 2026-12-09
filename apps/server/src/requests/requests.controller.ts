@@ -6,7 +6,7 @@ import {
   type RequestDecision,
   type RequestListQuery,
 } from '@eat/shared';
-import { CurrentUser, type AuthUser } from '../auth/auth.decorators';
+import { CurrentUser, WebOnly, type AuthUser } from '../auth/auth.decorators';
 import { ZodValidationPipe } from '../common/zod.pipe';
 import { RequestTypes } from './request-types';
 import { RequestsService } from './requests.service';
@@ -16,7 +16,9 @@ import { verifyRequestActionToken } from './request-action-link';
 @Controller('api/requests')
 export class RequestsController {
   constructor(private readonly requests: RequestsService, private readonly types: RequestTypes) {}
-  @Post(':id/notification-approve') approveFromNotification(
+  @Post(':id/notification-approve')
+  @WebOnly()
+  approveFromNotification(
     @CurrentUser() u: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(z.object({ token: z.string().min(1).max(2048) }).strict()))
@@ -35,7 +37,9 @@ export class RequestsController {
   @Get(':id') get(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.requests.get(u, id);
   }
-  @Post(':id/decision') decide(
+  @Post(':id/decision')
+  @WebOnly()
+  decide(
     @CurrentUser() u: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(requestDecisionSchema)) dto: RequestDecision,

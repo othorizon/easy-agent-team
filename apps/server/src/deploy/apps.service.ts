@@ -36,7 +36,7 @@ import {
   diffDotenv,
 } from '@eat/shared';
 import { AuditService } from '../audit/audit.service';
-import type { AuthUser } from '../auth/auth.decorators';
+import { needsSelfConfirm, type AuthUser } from '../auth/auth.decorators';
 import { DB, type Db } from '../db/db.module';
 import { appMembers, apps, deployments, users } from '../db/schema';
 import type { DokployClient, DokploySecurityItem } from './dokploy.client';
@@ -240,6 +240,8 @@ export class AppsService {
     }
 
     const admin = user.role === 'admin';
+    const deploySelfConfirm = admin && needsSelfConfirm(user);
+    const deployApproved = admin && !deploySelfConfirm;
     const [row] = await this.db
       .insert(apps)
       .values({
@@ -260,11 +262,12 @@ export class AppsService {
         description: dto.description,
         ownerId: user.id,
         managed: true,
-        // 管理员自己建的不必再走一遍授权
-        deployApproved: admin,
-        approvedRepoVersion: admin ? 1 : null,
-        approvedBy: admin ? user.id : null,
-        approvedAt: admin ? new Date() : null,
+        // 管理员在 Web 或未开本人确认开关时创建即已授权；开启本人确认开关的 CLI/MCP 创建落为仅本人可确认的审批单
+        deployApproved,
+        deploySelfConfirm,
+        approvedRepoVersion: deployApproved ? 1 : null,
+        approvedBy: deployApproved ? user.id : null,
+        approvedAt: deployApproved ? new Date() : null,
       })
       .returning();
     await this.audit.record({
@@ -431,7 +434,7 @@ export class AppsService {
       .update(apps)
       .set({
         ...(repositoryChanged ? { repoVersion: sql`${apps.repoVersion} + 1`, approvedRepoVersion: null,
-          deployApproved: false, approvedBy: null, approvedAt: null, approvalRequestedAt: null } : {}),
+          deployApproved: false, deploySelfConfirm: app.ownerId === user.id && user.role === 'admin' && needsSelfConfirm(user), approvedBy: null, approvedAt: null, approvalRequestedAt: null } : {}),
         name: next.name,
         description: next.description,
         repoUrl: next.repoUrl,
@@ -517,6 +520,9 @@ export class AppsService {
   // ---------- 部署授权（决策 31） ----------
 
   async approveDeploy(admin: AuthUser, slug: string, expectedRepoVersion?: number): Promise<AppInfo> {
+    if (admin.role !== 'admin') {
+      throw new ForbiddenException({ error: 'FORBIDDEN', message: '仅管理员可批准应用部署授权' });
+    }
     const app = await this.getApp(slug);
     if (expectedRepoVersion !== undefined && app.repoVersion !== expectedRepoVersion) throw new ConflictException('仓库已变化，请刷新后重新审批');
     const [row] = await this.db

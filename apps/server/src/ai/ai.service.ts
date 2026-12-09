@@ -94,12 +94,13 @@ export class AiService {
   }
 
   /** 调用配置的模型；未配置/失败抛错（调用方决定回退），用量落 ai_call_log */
-  async chatComplete(purpose: string, messages: ChatMessage[]): Promise<string> {
+  async chatComplete(purpose: string, messages: ChatMessage[], opts: { timeoutMs?: number } = {}): Promise<string> {
     const row = await this.getRow();
     if (!row || !row.enabled) {
       throw new ServiceUnavailableException({ error: 'AI_UNAVAILABLE', message: '平台 AI 未配置或已停用' });
     }
     const baseUrl = row.apiBaseUrl.replace(/\/+$/, '');
+    const timeoutMs = opts.timeoutMs ?? 60_000;
     try {
       const res = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
@@ -108,7 +109,7 @@ export class AiService {
           authorization: `Bearer ${decryptSecret(row.apiKeyEncrypted)}`,
         },
         body: JSON.stringify({ model: row.model, messages }),
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) throw new Error(`模型服务返回 HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
       const json = (await res.json()) as {

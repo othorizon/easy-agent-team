@@ -3,15 +3,17 @@ import {
   addSkillSubscriberSchema,
   pushSkillSchema,
   skillListQuerySchema,
+  subscribeSkillSchema,
   updateSkillContentSchema,
   updateSkillSchema,
   type AddSkillSubscriberRequest,
   type PushSkillRequest,
   type SkillListQuery,
+  type SubscribeSkillRequest,
   type UpdateSkillContentRequest,
   type UpdateSkillRequest,
 } from '@eat/shared';
-import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators';
+import { CurrentUser, Roles, WebOnly, type AuthUser } from '../auth/auth.decorators';
 import { ZodValidationPipe } from '../common/zod.pipe';
 import { SkillsService } from './skills.service';
 
@@ -71,8 +73,12 @@ export class SkillsController {
   }
 
   @Post(':slug/subscribe')
-  subscribe(@Param('slug') slug: string, @CurrentUser() user: AuthUser) {
-    return this.skills.subscribe(user, slug);
+  subscribe(
+    @Param('slug') slug: string,
+    @Body(new ZodValidationPipe(subscribeSkillSchema)) body: SubscribeSkillRequest,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.skills.subscribe(user, slug, body);
   }
 
   @Delete(':slug/subscribe')
@@ -89,6 +95,7 @@ export class SkillsController {
 
   @Post(':slug/subscribers')
   @Roles('admin')
+  @WebOnly()
   addSubscriber(
     @Param('slug') slug: string,
     @Body(new ZodValidationPipe(addSkillSubscriberSchema)) body: AddSkillSubscriberRequest,

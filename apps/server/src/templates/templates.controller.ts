@@ -7,7 +7,7 @@ import {
   type SetTemplateItemsRequest,
   type UpdateTemplateRequest,
 } from '@eat/shared';
-import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators';
+import { CurrentUser, Roles, WebOnly, type AuthUser } from '../auth/auth.decorators';
 import { ZodValidationPipe } from '../common/zod.pipe';
 import { TemplatesService } from './templates.service';
 
@@ -44,6 +44,7 @@ export class TemplatesController {
 
   @Put(':id/items')
   @Roles('admin')
+  @WebOnly()
   setItems(
     @Param('id') id: string,
     @Body(new ZodValidationPipe(setTemplateItemsSchema)) body: SetTemplateItemsRequest,
@@ -53,11 +54,13 @@ export class TemplatesController {
   }
 
   @Post(':id/select')
+  @WebOnly()
   select(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.templates.select(user, id);
   }
 
   @Post('deselect')
+  @WebOnly()
   deselect(@CurrentUser() user: AuthUser) {
     return this.templates.deselect(user);
   }

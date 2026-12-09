@@ -15,7 +15,7 @@ import {
   type UpdateAppRequest,
 } from '@eat/shared';
 import { z } from 'zod';
-import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators';
+import { CurrentUser, Roles, WebOnly, type AuthUser } from '../auth/auth.decorators';
 import { ZodValidationPipe } from '../common/zod.pipe';
 import { AppsService } from './apps.service';
 import { DokploySettingsService } from './dokploy-settings.service';
@@ -68,6 +68,7 @@ export class AppsController {
   /** 管理员挂载 Dokploy 上既有的 application */
   @Post('apps/mount')
   @Roles('admin')
+  @WebOnly()
   mount(@Body(new ZodValidationPipe(mountAppSchema)) body: MountAppRequest, @CurrentUser() user: AuthUser) {
     return this.apps.mountApp(user, body);
   }
@@ -104,6 +105,7 @@ export class AppsController {
 
   @Post('apps/:slug/approve')
   @Roles('admin')
+  @WebOnly()
   @HttpCode(200)
   async approve(@Param('slug') slug: string, @CurrentUser() user: AuthUser) {
     const app=await this.apps.getApp(slug);

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { AliyunCatalogPermission, AliyunPermissionDocument, AliyunPermissionRequestResult, ConfiguredAliyunPermission, ConfigureAliyunPermission, RequestAliyunPermission } from '@eat/shared';
 import { AuditService } from '../audit/audit.service';
-import type { AuthUser } from '../auth/auth.decorators';
+import { needsSelfConfirm, type AuthUser } from '../auth/auth.decorators';
 import { PG_POOL } from '../db/db.module';
 import { RamCloud, ramMissing } from '../ram/ram-cloud';
 import type { RequestAction, RequestType } from '../requests/request-types';
@@ -79,12 +79,12 @@ export class AliyunRequests {
       throw new ConflictException('同一个权限点已有待审批申请，请先撤回原申请');
     return p;
   }
-  private async record(client: PoolClient, user: AuthUser, id: string, dto: RequestAliyunPermission, sourceId = randomUUID()) {
+  private async record(client: PoolClient, user: AuthUser, id: string, dto: RequestAliyunPermission, sourceId = randomUUID(), selfConfirm = false) {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`approval-group:aliyun:${id}:${user.id}`]);
     const p = await this.validate(client, user, id);
-    await client.query(`SELECT eat_request_record('aliyun',$1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',NULL,NULL,NULL,NULL,now(),NULL,true)`,
+    await client.query(`SELECT eat_request_record('aliyun',$1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',NULL,NULL,NULL,NULL,now(),NULL,true,$10)`,
       [sourceId, p.id, user.id, p.owner_id, `aliyun:${p.id}:${user.id}`, `${p.policy_name} @ ${p.connection_name}`, '/aliyun', dto.reason,
-        JSON.stringify({ permissionId: p.id, policyName: p.policy_name, connectionName: p.connection_name, accountId: p.account_id, description: p.description, purpose: p.purpose, dataScope: p.data_scope })]);
+        JSON.stringify({ permissionId: p.id, policyName: p.policy_name, connectionName: p.connection_name, accountId: p.account_id, description: p.description, purpose: p.purpose, dataScope: p.data_scope }), selfConfirm]);
     return (await client.query('SELECT id FROM approval_request WHERE group_key=$1 AND latest', [`aliyun:${p.id}:${user.id}`])).rows[0].id as string;
   }
   async submit(user: AuthUser, id: string, dto: RequestAliyunPermission): Promise<AliyunPermissionRequestResult> {
@@ -94,8 +94,10 @@ export class AliyunRequests {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`approval-group:aliyun:${id}:${user.id}`]);
       const p = await this.validate(client, user, id);
-      direct = user.role === 'admin' || p.owner_id === user.id;
-      if (!direct) requestId = await this.record(client, user, id, dto);
+      const canDirect = user.role === 'admin' || p.owner_id === user.id;
+      const selfConfirm = canDirect && needsSelfConfirm(user);
+      direct = canDirect && !selfConfirm;
+      if (!direct) requestId = await this.record(client, user, id, dto, undefined, selfConfirm);
       await client.query('COMMIT');
     } catch (e) { await client.query('ROLLBACK'); throw e; }
     finally { client.release(); }
@@ -109,7 +111,10 @@ export class AliyunRequests {
   }
   private async resubmit({ row, client, user, reason }: RequestAction) {
     const { rows: [p] } = await client.query('SELECT owner_id,open FROM aliyun_permission WHERE id=$1', [row.resource_id]);
-    if (user.role !== 'admin' && !(p?.open && p.owner_id === user.id)) return this.record(client, user, row.resource_id, { reason: reason! }, row.source_id);
+    const canDirect = user.role === 'admin' || !!(p?.open && p.owner_id === user.id);
+    if (!canDirect || needsSelfConfirm(user)) {
+      return this.record(client, user, row.resource_id, { reason: reason! }, row.source_id, canDirect && needsSelfConfirm(user));
+    }
     const result = await this.submit(user, row.resource_id, { reason: reason! });
     const g = result.grant!;
     await client.query(`SELECT eat_request_record('aliyun',$1,$2,$3,$4,$5,$6,$7,$8,$9,'approved',NULL,$10,$11,$3,now(),now(),true)`,

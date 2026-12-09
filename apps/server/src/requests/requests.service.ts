@@ -58,7 +58,7 @@ export class RequestsService {
       round: r.round,
       latest: r.latest,
       details: this.types.present(r).details,
-      canApprove: !!r.can_approve && r.status === 'pending',
+      canApprove: !!r.can_approve && r.status === 'pending' && user.tokenKind === 'web',
       canWithdraw: r.requester_id === user.id && r.status === 'pending',
       canResubmit:
         r.requester_id === user.id &&
@@ -70,6 +70,7 @@ export class RequestsService {
         r.status === 'pending' &&
         (!r.reminded_at || Date.now() - r.reminded_at.getTime() > 86400000),
       notificationError: r.notification_error,
+      selfConfirm: !!r.self_confirm,
     };
   }
 

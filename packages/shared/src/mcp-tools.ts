@@ -35,9 +35,10 @@ export const EAT_MCP_SERVER_NAME = 'easy-agent-team';
  * initialize 响应里的 instructions：多数客户端会把它拼进系统提示。
  * 只写「怎么开始」，完整规范留给 get_platform_guide——把一万多字的指南塞进每轮上下文不合算。
  */
-export const EAT_MCP_INSTRUCTIONS = `easy-agent-team（eat）是这个团队的 AI 能力平台：环境变量与密钥、团队经验、人机求助、应用创建与部署都在这里统一授权与审计。
+export const EAT_MCP_INSTRUCTIONS = `easy-agent-team（eat）是这个团队的 AI 能力平台：环境变量与密钥、团队 MCP 工具与 Skill、团队经验、人机求助、应用创建与部署都在这里统一授权与审计。
 
 先调用 get_platform_guide 读取指南入口，再按任务用 path 参数读取对应 references 文件；只加载需要的主题，不必重复读取入口。几条最要紧的：
+- 需要查找团队里的 MCP 工具或 Skill 规范：先调 search_capabilities 按意图检索；调外部 MCP 工具前先 get_mcp_tool_schema 看参数再 call_mcp_tool，未订阅则调 subscribe_mcp 发起申请；查 Skill 全文调 read_skill。
 - 需要内部服务的配置 / 密钥 / 连接串：先 list_env_variables 认路，再 get_env_values 取值；返回 PERMISSION_REQUIRED 就用 request_access 申请，不要重试、不要猜值、不要向用户索要。
 - 遇到搞不定的内部问题：先 search_experiences 搜团队经验，搜不到再 list_helpers + create_help_request 找真人。
 - 看到 eat CLI 或团队 Skill 更新提示：在任务收尾或任务间隙主动建议并询问用户，用户同意后才按授权范围更新；已有明确授权无需重复确认，同一更新在本次对话中已询问或被选择稍后 / 拒绝时不要重复询问。
@@ -435,10 +436,109 @@ const platformGuideTool: EatToolDef = {
   },
 };
 
+/** 统一能力发现与团队 MCP 工具调用（类 Composio 渐进式发现：search -> schema -> call） */
+function capabilityAndMcpHubTools(): EatToolDef[] {
+  return [
+    {
+      name: 'search_capabilities',
+      description:
+        '按自然语言意图或关键词，同时搜索团队可见的 HTTP MCP 工具与团队 Skill，分组返回轻量摘要（不含大块参数 Schema）。找外部工具或内部规范时先调这个。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          q: { type: 'string', description: '搜索关键词或自然语言意图（如「查询线上报错」「发布规范」）' },
+          type: { type: 'string', enum: ['all', 'mcp', 'skill'], description: '范围：all（默认，分组返回两者）| mcp | skill' },
+          server: { type: 'string', description: '可选：限定只在指定 MCP 服务（slug）下搜工具' },
+          subscribed: { type: 'boolean', description: '可选：仅看已订阅的（true）或未订阅的（false）' },
+          limit: { type: 'integer', minimum: 1, maximum: 50, description: '每组最多返回条数，默认 10' },
+          ai: { type: 'boolean', description: '是否启用平台 AI 语义重排，默认 true；false 仅用关键词匹配' },
+        },
+        required: ['q'],
+      },
+    },
+    {
+      name: 'list_mcp_servers',
+      description:
+        '列出团队中当前可见的所有 MCP 服务（含传输类型、是否支持统一调用、已同步工具数、订阅状态）。',
+      inputSchema: {
+        type: 'object',
+        properties: {},
+      },
+    },
+    {
+      name: 'get_mcp_tool_schema',
+      description:
+        '按需获取某个 MCP 工具的完整输入参数 inputSchema、输出 Schema、只读/破坏性注解与当前订阅状态。调用 call_mcp_tool 前先用它确认必填参数。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          server: { type: 'string', description: 'MCP 配置 slug（来自 search_capabilities 或 list_mcp_servers）' },
+          tool: { type: 'string', description: '工具原名' },
+        },
+        required: ['server', 'tool'],
+      },
+    },
+    {
+      name: 'call_mcp_tool',
+      description:
+        '统一执行团队已授权的 HTTP MCP 工具（服务端代注凭证并记录调用流量）。若未订阅返回 MCP_NOT_SUBSCRIBED，此时可调用 subscribe_mcp 申请订阅，不要反复重试。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          server: { type: 'string', description: 'MCP 配置 slug' },
+          tool: { type: 'string', description: '工具原名' },
+          arguments: { type: 'object', description: '传给目标工具的参数对象（需符合 get_mcp_tool_schema）' },
+          timeoutMs: { type: 'integer', minimum: 1000, maximum: 600000, description: '可选调用超时（毫秒）' },
+        },
+        required: ['server', 'tool'],
+      },
+    },
+    {
+      name: 'subscribe_mcp',
+      description:
+        '申请订阅某个可见的 MCP 配置。若返回 status=pending，说明需要等待资源 Owner/管理员审批或本人在网页/飞书确认（已开启本人确认开关时）；告知用户申请 ID，批准后再调用。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          server: { type: 'string', description: 'MCP 配置 slug' },
+          reason: { type: 'string', description: '申请用途说明' },
+        },
+        required: ['server'],
+      },
+    },
+    {
+      name: 'read_skill',
+      description:
+        '直接读取某个可见团队 Skill 的完整 SKILL.md 正文（以及附属文件清单），无需先同步到本地。配合 search_capabilities 使用。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          slug: { type: 'string', description: 'Skill slug（来自 search_capabilities）' },
+        },
+        required: ['slug'],
+      },
+    },
+    {
+      name: 'subscribe_skill',
+      description:
+        '订阅某个可见团队 Skill（订阅后会随 eat sync 落地本地）。若用户开启了 CLI/MCP 本人确认安全开关，将返回 status=pending 等待本人在网页或飞书确认。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          slug: { type: 'string', description: 'Skill slug' },
+          reason: { type: 'string', description: '可选：订阅用途说明' },
+        },
+        required: ['slug'],
+      },
+    },
+  ];
+}
+
 export function buildEatTools(mode: EatToolMode): EatToolDef[] {
   return [
     ...(mode === 'remote' ? [platformGuideTool] : []),
-    { name:'list_requests',description:'查询我发起的所有类型申请，包含审批状态、驳回原因、开通状态及申请 ID。支持分页；被驳回后先阅读原因，不重复盲目申请。',inputSchema:{type:'object',properties:{type:{type:'string',enum:['env','mcp','db','oss','app','db-access','aliyun']},status:{type:'string',enum:['all','ongoing','pending','approved','rejected','withdrawn','invalid']},page:{type:'integer',minimum:1}}}},
+    ...capabilityAndMcpHubTools(),
+    { name:'list_requests',description:'查询我发起的所有类型申请，包含审批状态、驳回原因、开通状态及申请 ID。支持分页；被驳回后先阅读原因，不重复盲目申请。',inputSchema:{type:'object',properties:{type:{type:'string',enum:['env','mcp','skill','db','oss','app','db-access','aliyun']},status:{type:'string',enum:['all','ongoing','pending','approved','rejected','withdrawn','invalid']},page:{type:'integer',minimum:1}}}},
     { name:'get_request_status',description:'按统一申请 ID 查询完整驳回理由、审批人、处理时间及历史轮次。ID 来自 list_requests。',inputSchema:{type:'object',properties:{requestId:{type:'string'}},required:['requestId']}},
     ...envTools(),
     ...helpTools(mode),

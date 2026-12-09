@@ -224,6 +224,7 @@ export function RequestsPage() {
                   <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs text-muted-foreground">{r.presentation?.label ?? REQUEST_TYPES[r.type]}</span>
+                      {r.selfConfirm && <Badge variant="outline">本人确认</Badge>}
                       <RequestStatus r={r} />
                     </div>
                     <p className="truncate font-medium">{r.targetName}</p>

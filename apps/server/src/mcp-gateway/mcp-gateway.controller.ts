@@ -186,6 +186,20 @@ export class McpGatewayController {
       return;
     }
 
+    // 工具级禁用开关对经网关直连的客户端同样生效（含批量 JSON-RPC 请求）
+    if (httpMethod === 'POST') {
+      const items = Array.isArray(body) ? body : body ? [body] : [];
+      for (const item of items) {
+        const rpc = item as { method?: unknown; params?: { name?: unknown } } | null;
+        if (rpc?.method === 'tools/call' && typeof rpc.params?.name === 'string') {
+          if (await this.gateway.isToolDisabled(identity.config.id, rpc.params.name)) {
+            await fail(403, 'MCP_TOOL_DISABLED', `工具 ${slug}/${rpc.params.name} 已被管理员或负责人禁用`);
+            return;
+          }
+        }
+      }
+    }
+
     let target;
     try {
       target = await this.gateway.resolveUpstream(identity.config);

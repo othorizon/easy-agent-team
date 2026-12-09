@@ -9,6 +9,11 @@ export const updateAccountSchema = z.object({
   allowHelp: z.boolean().optional(),
 });
 export type UpdateAccountRequest = z.infer<typeof updateAccountSchema>;
+/** 账户安全设置：仅允许 Web 端修改（CLI / MCP 不可改） */
+export const updateAccountSecuritySchema = z.object({
+  requireCliSelfConfirm: z.boolean(),
+});
+export type UpdateAccountSecurityRequest = z.infer<typeof updateAccountSecuritySchema>;
 export const updateUserProfileSchema = updateAccountSchema.pick({ name: true, bio: true }).strict()
   .refine((value) => Object.keys(value).length > 0, '请提供姓名或个人简介');
 export type UpdateUserProfileRequest = z.infer<typeof updateUserProfileSchema>;
@@ -70,6 +75,7 @@ export interface AccountInfo {
   role: 'admin' | 'member';
   bio: string;
   allowHelp: boolean;
+  requireCliSelfConfirm: boolean;
   notification: NotificationSettings;
   onboarding: OnboardingStatus;
 }

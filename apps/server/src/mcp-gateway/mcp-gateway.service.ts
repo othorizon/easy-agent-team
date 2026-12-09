@@ -7,7 +7,7 @@ import type { AuthUser } from '../auth/auth.decorators';
 import { loadConfig } from '../config';
 import { decryptSecret, encryptSecret, randomToken, sha256Hex } from '../common/crypto';
 import { DB, type Db } from '../db/db.module';
-import { mcpConfigs, mcpGatewayCalls, mcpGatewayTokens, users } from '../db/schema';
+import { mcpConfigs, mcpGatewayCalls, mcpGatewayTokens, mcpToolCatalog, users } from '../db/schema';
 import { EnvsService } from '../envs/envs.service';
 import { assertSafeUpstream, UpstreamRejected } from './upstream';
 
@@ -308,6 +308,16 @@ export class McpGatewayService implements OnModuleInit, OnModuleDestroy {
     this.upstreamCache.delete(configId);
   }
 
+  /** 判断某配置下给定工具是否已在工具目录中被显式禁用（供网关转发层拦截 tools/call） */
+  async isToolDisabled(configId: string, toolName: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ enabled: mcpToolCatalog.enabled })
+      .from(mcpToolCatalog)
+      .where(and(eq(mcpToolCatalog.configId, configId), eq(mcpToolCatalog.name, toolName)))
+      .limit(1);
+    return row !== undefined && !row.enabled;
+  }
+
   // ---------- 调用记录 ----------
 
   async recordCall(entry: {
@@ -319,6 +329,7 @@ export class McpGatewayService implements OnModuleInit, OnModuleDestroy {
     status: number;
     durationMs: number;
     error?: string | null;
+    entry?: 'gateway' | 'cli' | 'mcp';
   }): Promise<void> {
     try {
       await this.db.insert(mcpGatewayCalls).values({
@@ -330,6 +341,7 @@ export class McpGatewayService implements OnModuleInit, OnModuleDestroy {
         status: entry.status,
         durationMs: entry.durationMs,
         error: entry.error ?? null,
+        entry: entry.entry ?? 'gateway',
       });
     } catch {
       // 记流量不能影响转发本身
@@ -376,6 +388,7 @@ export class McpGatewayService implements OnModuleInit, OnModuleDestroy {
         status: r.call.status,
         durationMs: r.call.durationMs,
         error: r.call.error,
+        entry: r.call.entry,
         createdAt: r.call.createdAt.toISOString(),
       };
     });

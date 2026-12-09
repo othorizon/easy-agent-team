@@ -23,7 +23,7 @@ import {
   type UpdateEnvironmentRequest,
   type UpsertVariableRequest,
 } from '@eat/shared';
-import { CurrentUser, type AuthUser } from '../auth/auth.decorators';
+import { CurrentUser, WebOnly, type AuthUser } from '../auth/auth.decorators';
 import { ZodValidationPipe } from '../common/zod.pipe';
 import { AccessRequestsService } from './access-requests.service';
 import { EnvsService } from './envs.service';
@@ -127,6 +127,7 @@ export class EnvsController {
   }
 
   @Post('envs/:slug/grants')
+  @WebOnly()
   createGrant(
     @Param('slug') slug: string,
     @Body(new ZodValidationPipe(createGrantSchema)) body: CreateGrantRequest,
@@ -175,6 +176,7 @@ export class EnvsController {
   }
 
   @Post('access-requests/:id/decision')
+  @WebOnly()
   async decide(
     @Param('id') id: string,
     @Body(new ZodValidationPipe(decideAccessRequestSchema)) body: DecideAccessRequest,

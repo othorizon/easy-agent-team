@@ -4,13 +4,15 @@ import type {
   McpConfigInfo,
   McpGatewayCallList,
   McpGatewayUrl,
+  McpHubServer,
   McpSubscriber,
   McpSubscriptionRequest,
+  McpToolSummary,
   SubscribeMcpConfigResult,
   UpsertMcpConfigRequest,
 } from '@eat/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, ClipboardCheck, Link2, Plus, RefreshCw, Trash2, UserCog, X } from 'lucide-react';
+import { Activity, ClipboardCheck, Link2, Plus, RefreshCw, Trash2, UserCog, Wrench, X } from 'lucide-react';
 import { useState } from 'react';
 import { upsertMcpConfigSchema } from '@eat/shared';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -31,6 +33,7 @@ import { Tip } from '../components/ui/tooltip';
 import { Card, CardContent } from '../components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Input, Textarea } from '../components/ui/input';
+import { Switch } from '../components/ui/switch';
 import { TableSkeleton } from '../components/ui/skeleton';
 import { formatDateTime } from '../lib/format';
 import { z } from '../lib/zod';
@@ -44,6 +47,7 @@ export function McpConfigsPage() {
   const [requesting, setRequesting] = useState<McpConfigInfo | null>(null);
   const [managing, setManaging] = useState<McpConfigInfo | null>(null);
   const [accessing, setAccessing] = useState<McpConfigInfo | null>(null);
+  const [viewingTools, setViewingTools] = useState<McpConfigInfo | null>(null);
   const [viewingCalls, setViewingCalls] = useState(false);
 
   const configs = useQuery({ queryKey: ['mcp-configs'], queryFn: () => api<McpConfigInfo[]>('GET', '/api/mcp-configs') });
@@ -172,6 +176,12 @@ export function McpConfigsPage() {
               onRequest={() => setRequesting(c)}
               onUnsubscribe={() => unsubscribe.mutate(c)}
             />
+            {c.transport === 'http' && (
+              <Button size="sm" variant="outline" onClick={() => setViewingTools(c)}>
+                <Wrench />
+                工具{typeof c.toolCount === 'number' && c.toolCount > 0 ? ` (${c.toolCount})` : ''}
+              </Button>
+            )}
             {c.gatewayUrl && (
               <Button size="sm" variant="outline" onClick={() => setAccessing(c)}>
                 <Link2 />
@@ -269,6 +279,14 @@ export function McpConfigsPage() {
       )}
       {managing && <SubscribersDialog config={managing} onClose={() => setManaging(null)} />}
       {accessing && <AccessUrlDialog config={accessing} onClose={() => setAccessing(null)} />}
+      {viewingTools && (
+        <ToolCatalogDialog
+          config={viewingTools}
+          canManage={canApprove(viewingTools)}
+          onClose={() => setViewingTools(null)}
+          onChanged={invalidate}
+        />
+      )}
       {viewingCalls && <GatewayCallsDialog onClose={() => setViewingCalls(false)} />}
     </div>
   );
@@ -440,7 +458,14 @@ const CALL_COLUMNS: DataTableColumn<GatewayCallRow>[] = [
     header: '调用',
     cell: ({ row: { original: r } }) => (
       <>
-        <span className="font-mono text-xs">{r.toolName ?? r.method ?? '—'}</span>
+        <div className="flex items-center gap-1.5">
+          <span className="font-mono text-xs">{r.toolName ?? r.method ?? '—'}</span>
+          {r.entry && (
+            <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+              {r.entry === 'cli' ? 'CLI' : r.entry === 'mcp' ? 'MCP' : '网关'}
+            </Badge>
+          )}
+        </div>
         {r.toolName && <div className="text-xs text-muted-foreground">{r.method}</div>}
       </>
     ),
@@ -975,6 +1000,134 @@ function McpConfigDialog({
             保存
           </Button>
         </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** HTTP MCP 工具目录：查看同步到的工具、手动刷新、单工具启停、一键复制 CLI 调用示例 */
+function ToolCatalogDialog({
+  config,
+  canManage,
+  onClose,
+  onChanged,
+}: {
+  config: McpConfigInfo;
+  canManage: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const query = useQuery({
+    queryKey: ['mcp-hub-tools', config.slug, canManage],
+    queryFn: () =>
+      api<{ server: McpHubServer; tools: McpToolSummary[] }>(
+        'GET',
+        `/api/mcp-hub/servers/${encodeURIComponent(config.slug)}/tools${canManage ? '?all=1' : ''}`,
+      ),
+  });
+
+  const sync = useMutation({
+    mutationFn: () =>
+      api<{ ok: boolean; toolCount: number; error: string | null }>(
+        'POST',
+        `/api/mcp-configs/${encodeURIComponent(config.slug)}/sync-tools`,
+      ),
+    onSuccess: (res) => {
+      if (res.ok) {
+        toast.success(`已同步 ${res.toolCount} 个工具`);
+      } else {
+        toast.error(res.error ?? '同步失败');
+      }
+      void queryClient.invalidateQueries({ queryKey: ['mcp-hub-tools', config.slug] });
+      onChanged();
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : '同步失败'),
+  });
+
+  const toggle = useMutation({
+    mutationFn: ({ toolName, enabled }: { toolName: string; enabled: boolean }) =>
+      api('PATCH', `/api/mcp-configs/${encodeURIComponent(config.slug)}/tools/${encodeURIComponent(toolName)}`, {
+        enabled,
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['mcp-hub-tools', config.slug] });
+      onChanged();
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : '更新失败'),
+  });
+
+  const server = query.data?.server;
+  const tools = query.data?.tools ?? [];
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center justify-between gap-2 pr-6">
+            <span>
+              工具目录 · <InlineCode>{config.slug}</InlineCode>
+            </span>
+            {canManage && (
+              <Button size="sm" variant="outline" loading={sync.isPending} onClick={() => sync.mutate()}>
+                <RefreshCw className="size-3.5" />
+                刷新目录
+              </Button>
+            )}
+          </DialogTitle>
+          <DialogDescription>
+            {server?.toolsSyncedAt
+              ? `最近同步：${formatDateTime(server.toolsSyncedAt)} · 共 ${tools.length} 个工具`
+              : '尚未同步工具目录'}
+            {server?.toolsSyncStatus === 'error' && server.toolsSyncError && (
+              <span className="ml-2 text-destructive">（同步异常：{server.toolsSyncError}）</span>
+            )}
+            {!config.gatewayEnabled && (
+              <span className="mt-1 block text-xs text-muted-foreground">
+                注意：当前为「直连」分发模式，工具启停开关仅对经平台调用（eat mcp call / 云端 MCP）生效，无法拦住已拿到上游地址的直连客户端。
+              </span>
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        {query.isPending ? (
+          <TableSkeleton rows={3} />
+        ) : tools.length === 0 ? (
+          <Empty
+            text={canManage ? '尚未同步到工具，可点击右上角「刷新目录」尝试拉取' : '该 MCP 暂无可用工具'}
+            className="py-8"
+          />
+        ) : (
+          <div className="max-h-[60vh] divide-y overflow-y-auto rounded-lg border">
+            {tools.map((t) => {
+              const cliCmd = `eat mcp call ${config.slug}/${t.name} '{}'`;
+              return (
+                <div key={t.name} className="flex items-start justify-between gap-4 p-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <InlineCode>{t.name}</InlineCode>
+                      {t.annotations?.readOnlyHint && <Badge variant="secondary">只读</Badge>}
+                      {t.annotations?.destructiveHint && <Badge variant="destructive">破坏性</Badge>}
+                      {!t.enabled && <Badge variant="outline">已禁用</Badge>}
+                    </div>
+                    <p className="text-xs leading-relaxed text-muted-foreground">{t.description || '无描述'}</p>
+                    <div className="flex items-center gap-1.5 pt-0.5 text-xs text-muted-foreground">
+                      <code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">{cliCmd}</code>
+                      <CopyButton text={cliCmd} />
+                    </div>
+                  </div>
+                  {canManage && (
+                    <Switch
+                      aria-label={`启用或禁用工具 ${t.name}`}
+                      disabled={toggle.isPending}
+                      checked={t.enabled}
+                      onCheckedChange={(enabled) => toggle.mutate({ toolName: t.name, enabled })}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );

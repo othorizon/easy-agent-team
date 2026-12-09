@@ -88,6 +88,7 @@ export class AuthService {
         name: users.name,
         email: users.email,
         role: users.role,
+        requireCliSelfConfirm: users.requireCliSelfConfirm,
       })
       .from(apiTokens)
       .innerJoin(users, eq(apiTokens.userId, users.id))
@@ -110,7 +111,15 @@ export class AuthService {
       .where(eq(apiTokens.id, row.tokenId))
       .catch(() => undefined);
 
-    return { id: row.userId, name: row.name, email: row.email, role: row.role, tokenId: row.tokenId, tokenKind: row.tokenKind };
+    return {
+      id: row.userId,
+      name: row.name,
+      email: row.email,
+      role: row.role,
+      tokenId: row.tokenId,
+      tokenKind: row.tokenKind,
+      requireCliSelfConfirm: row.requireCliSelfConfirm,
+    };
   }
 
   /** 生成 API Key（决策 55）：明文只在这一次响应里出现，之后平台只有哈希 */

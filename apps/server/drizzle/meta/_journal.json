@@ -372,6 +372,13 @@
       "when": 1796046789498,
       "tag": "0052_portal_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1796811042489,
+      "tag": "0053_mcp_hub_and_cli_approvals",
+      "breakpoints": true
     }
   ]
 }

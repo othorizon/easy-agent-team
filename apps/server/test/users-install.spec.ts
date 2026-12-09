@@ -292,11 +292,11 @@ describe('CLI 自托管分发', () => {
     const r = await api('GET', '/install/MCP.md');
     expect(r.status).toBe(200);
     expect(String(r.headers['content-type'])).toContain('markdown');
-    expect(r.body).toContain('claude mcp add --scope user eat -- eat mcp');
+    expect(r.body).toContain('claude mcp add --scope user eat -- eat mcp serve');
     expect(r.body).toContain('stdio');
     expect(r.body).toContain('无需配置 MCP'); // 有 shell 装 CLI 即可的定位写进指引本身
     // 决策 24：Windows 上 eat 是 eat.cmd，Node 不允许不经 shell 直接拉起
-    expect(r.body).toContain('claude mcp add --scope user eat -- cmd /c eat mcp');
+    expect(r.body).toContain('claude mcp add --scope user eat -- cmd /c eat mcp serve');
   });
 
   it('eat.js：产物缺失 404；就绪后按原样下发', async () => {

@@ -83,7 +83,7 @@ export function buildAgentInstallGuide(publicUrl: string): string {
 /**
  * MCP 配置指引（独立板块，决策 55 后分两条路）：
  * - 云端 AI 服务：平台自己的 Streamable HTTP 端点 `<平台>/mcp` + 请求头里的 API Key；
- * - 本机没有 shell 的客户端：仍走 `eat mcp`（stdio），复用 CLI 凭证。
+ * - 本机没有 shell 的客户端：仍走 `eat mcp serve`（stdio），复用 CLI 凭证。
  * 有终端的 Agent 装 CLI 即可，两条都不需要。
  */
 export function buildMcpSetupGuide(publicUrl: string): string {
@@ -129,11 +129,11 @@ claude mcp add --transport http eat ${publicUrl}/mcp --header "Authorization: Be
 本机上不能执行 shell 命令的 AI 客户端，把 CLI 注册成 stdio MCP server。
 前提：本机已完成 CLI 安装与登录（macOS/Linux 用 \`curl -fsSL ${publicUrl}/install.sh | sh\`，Windows 用 \`powershell -ExecutionPolicy ByPass -c "irm ${publicUrl}/install.ps1 | iex"\`，随后 \`eat login --server ${publicUrl}\`）。stdio 方式复用 CLI 凭证（\`~/.eat/credentials.json\`），不需要 API Key。
 
-- Claude Code（macOS / Linux）：\`claude mcp add --scope user eat -- eat mcp\`
-- Claude Code（Windows）：\`claude mcp add --scope user eat -- cmd /c eat mcp\`
+- Claude Code（macOS / Linux）：\`claude mcp add --scope user eat -- eat mcp serve\`
+- Claude Code（Windows）：\`claude mcp add --scope user eat -- cmd /c eat mcp serve\`
   Windows 上 \`eat\` 实际是 \`eat.cmd\`，而 Node 出于安全不允许不经 shell 直接拉起 \`.cmd\`，所以要加 \`cmd /c\`。
-- 其他 MCP 客户端：配置一个 stdio server，命令 \`eat\`、参数 \`mcp\`（Windows 为命令 \`cmd\`、参数 \`/c eat mcp\`）。
-- 兜底写法（\`eat\` 不在 PATH，或客户端不走 shell）：命令 \`node\`、参数 \`<CLI 路径>/eat.js mcp\`——
+- 其他 MCP 客户端：配置一个 stdio server，命令 \`eat\`、参数 \`mcp serve\`（Windows 为命令 \`cmd\`、参数 \`/c eat mcp serve\`）。
+- 兜底写法（\`eat\` 不在 PATH，或客户端不走 shell）：命令 \`node\`、参数 \`<CLI 路径>/eat.js mcp serve\`——
   类 Unix 是 \`~/.eat/bin/eat.js\`，Windows 是 \`%USERPROFILE%\\.eat\\bin\\eat.js\`（配置里请写展开后的绝对路径）。
 
 两条路的工具只差一个：HTTP 端点多一个 \`get_platform_guide\`（云端客户端没有 \`eat sync\`，平台使用指南只能靠它取回去），其余完全一致。

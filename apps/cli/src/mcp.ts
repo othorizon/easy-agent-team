@@ -106,6 +106,70 @@ export async function startMcpServer(): Promise<void> {
         return jsonResult(await api.request(request.method, request.path, request.body, request.headers));
       }
       switch (req.params.name) {
+        case 'search_capabilities': {
+          const q = new URLSearchParams({ q: String(args.q ?? '') });
+          if (args.type !== undefined) q.set('type', String(args.type));
+          if (args.server !== undefined) q.set('server', String(args.server));
+          if (args.subscribed !== undefined) q.set('subscribed', String(args.subscribed));
+          if (args.limit !== undefined) q.set('limit', String(args.limit));
+          if (args.ai !== undefined) q.set('ai', String(args.ai));
+          return jsonResult(await api.request('GET', `/api/capabilities/search?${q}`));
+        }
+        case 'list_mcp_servers': {
+          return jsonResult(await api.request('GET', '/api/mcp-hub/servers'));
+        }
+        case 'get_mcp_tool_schema': {
+          const server = encodeURIComponent(String(args.server ?? ''));
+          const tool = encodeURIComponent(String(args.tool ?? ''));
+          return jsonResult(await api.request('GET', `/api/mcp-hub/servers/${server}/tools/${tool}`));
+        }
+        case 'call_mcp_tool': {
+          return jsonResult(
+            await api.request('POST', '/api/mcp-hub/call', {
+              server: args.server,
+              tool: args.tool,
+              arguments: args.arguments ?? {},
+              ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
+            }),
+          );
+        }
+        case 'subscribe_mcp': {
+          const server = encodeURIComponent(String(args.server ?? ''));
+          return jsonResult(
+            await api.request('POST', `/api/mcp-configs/${server}/subscribe`, {
+              reason: typeof args.reason === 'string' ? args.reason : '',
+            }),
+          );
+        }
+        case 'read_skill': {
+          const slug = encodeURIComponent(String(args.slug ?? ''));
+          const detail = await api.request<{
+            slug: string;
+            name: string;
+            description: string;
+            currentVersion: number;
+            subscribed: boolean;
+            content: string;
+            files: Array<{ path: string; executable: boolean }>;
+          }>('GET', `/api/skills/${slug}`);
+          return jsonResult({
+            slug: detail.slug,
+            name: detail.name,
+            description: detail.description,
+            version: detail.currentVersion,
+            subscribed: detail.subscribed,
+            content: detail.content,
+            files: detail.files.map((f) => ({ path: f.path, executable: f.executable })),
+          });
+        }
+        case 'subscribe_skill': {
+          const slug = encodeURIComponent(String(args.slug ?? ''));
+          return jsonResult(
+            await api.request('POST', `/api/skills/${slug}/subscribe`, {
+              reason: typeof args.reason === 'string' ? args.reason : '',
+            }),
+          );
+        }
         case 'list_env_variables': {
           const catalog = await api.request<Array<{ environment: { slug: string } }>>('GET', '/api/catalog');
           const env = args.environment as string | undefined;

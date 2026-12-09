@@ -20,7 +20,9 @@ import { HelpModule } from './help/help.module';
 import { InstallModule } from './install/install.module';
 import { McpConfigsModule } from './mcp-configs/mcp-configs.module';
 import { McpGatewayModule } from './mcp-gateway/mcp-gateway.module';
+import { McpHubModule } from './mcp-hub/mcp-hub.module';
 import { McpServerModule } from './mcp-server/mcp-server.module';
+import { CapabilitiesModule } from './capabilities/capabilities.module';
 import { NotifyModule } from './notify/notify.module';
 import { SkillsModule } from './skills/skills.module';
 import { TemplatesModule } from './templates/templates.module';
@@ -47,6 +49,8 @@ import { LlmGatewayModule } from './llm-gateway/llm-gateway.module';
     TemplatesModule,
     McpConfigsModule,
     McpGatewayModule,
+    McpHubModule,
+    CapabilitiesModule,
     McpServerModule,
     DbsModule,
     OssModule,

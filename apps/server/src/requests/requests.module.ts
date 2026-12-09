@@ -5,6 +5,7 @@ import { McpConfigsModule } from '../mcp-configs/mcp-configs.module';
 import { DbsModule } from '../dbs/dbs.module';
 import { OssModule } from '../oss/oss.module';
 import { DeployModule } from '../deploy/deploy.module';
+import { SkillsModule } from '../skills/skills.module';
 import { RequestsService } from './requests.service';
 import { RequestsController } from './requests.controller';
 import { RequestNotifications } from './requests.notifications';
@@ -13,7 +14,7 @@ import { RequestTypes } from './request-types';
 import { ApprovalCards } from './approval-cards.service';
 @Global()
 @Module({
-  imports: [AliyunModule, EnvsModule, McpConfigsModule, DbsModule, OssModule, DeployModule],
+  imports: [AliyunModule, EnvsModule, McpConfigsModule, DbsModule, OssModule, DeployModule, SkillsModule],
   controllers: [RequestsController],
   providers: [builtinRequestTypes, RequestsService, RequestNotifications, ApprovalCards],
   exports: [RequestsService, RequestTypes],

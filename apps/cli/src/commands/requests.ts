@@ -14,7 +14,7 @@ export function registerRequestCommands(program: Command) {
     .command('list')
     .description('查看我发起的各类申请')
     .option('--status <status>', 'all / ongoing / pending / approved / rejected / withdrawn / invalid', 'all')
-    .option('--type <type>', 'env / mcp / db / db-access / oss / app / aliyun')
+    .option('--type <type>', 'env / mcp / skill / db / db-access / oss / app / aliyun')
     .option('--page <page>', '页码', '1')
     .option('--json', '输出 JSON')
     .action(async (opts) => {
@@ -33,7 +33,8 @@ export function registerRequestCommands(program: Command) {
       }
       if (!result.items.length) console.log('暂无符合条件的申请');
       for (const r of result.items) {
-        console.log(`${r.id}  [${REQUEST_STATUSES[r.status]}] ${REQUEST_TYPES[r.type]} · ${r.targetName}`);
+        const tag = r.selfConfirm ? '（本人确认）' : '';
+        console.log(`${r.id}  [${REQUEST_STATUSES[r.status]}] ${REQUEST_TYPES[r.type]}${tag} · ${r.targetName}`);
         if (r.rejectionReason) console.log(`  驳回原因：${r.rejectionReason}`);
         if (r.closedReason) console.log(`  结束原因：${r.closedReason}`);
         if (r.execution) console.log(`  执行状态：${r.execution}${r.executionError ? ' · ' + r.executionError : ''}`);
@@ -54,8 +55,9 @@ export function registerRequestCommands(program: Command) {
         return;
       }
       const r = result.request;
+      const tag = r.selfConfirm ? '（本人确认 · CLI/MCP 发起）' : '';
       console.log(
-        `${REQUEST_TYPES[r.type]} · ${r.targetName}\n状态：${REQUEST_STATUSES[r.status]}\n申请说明：${r.reason}\n审批人：${r.decidedByName ?? '未记录'}\n处理时间：${r.decidedAt ?? '未记录'}`,
+        `${REQUEST_TYPES[r.type]}${tag} · ${r.targetName}\n状态：${REQUEST_STATUSES[r.status]}\n申请说明：${r.reason}\n审批人：${r.decidedByName ?? '未记录'}\n处理时间：${r.decidedAt ?? '未记录'}`,
       );
       if (r.status === 'rejected') console.log(`驳回原因：${r.rejectionReason ?? '旧记录未保存'}`);
       if (r.closedReason) console.log(`结束原因：${r.closedReason}`);

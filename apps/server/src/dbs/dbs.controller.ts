@@ -10,7 +10,7 @@ import {
   type CreateDbAssignmentRequest,
   type CreateDbInstanceRequest,
 } from '@eat/shared';
-import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators';
+import { CurrentUser, Roles, WebOnly, type AuthUser } from '../auth/auth.decorators';
 import { ZodValidationPipe } from '../common/zod.pipe';
 import { DbsService } from './dbs.service';
 
@@ -73,6 +73,7 @@ export class DbsController {
 
   @Post('assignments/:id/approve')
   @Roles('admin')
+  @WebOnly()
   async approve(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     await this.requests.decideSource(user,'db',id,{decision:'approved'});
     return this.dbs.get(user,id);
@@ -84,6 +85,7 @@ export class DbsController {
 
   @Post('assignments/:id/reject')
   @Roles('admin')
+  @WebOnly()
   async reject(@Param('id') id: string, @CurrentUser() user: AuthUser, @Body(new ZodValidationPipe(z.object({reason:z.string().trim().min(1).max(2000)}))) body:{reason:string}) {
     await this.requests.decideSource(user,'db',id,{decision:'rejected',reason:body.reason});
     return this.dbs.get(user,id);

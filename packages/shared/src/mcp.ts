@@ -50,6 +50,8 @@ export const upsertMcpConfigSchema = z
      * 它是用户机器上的本地进程，没有可代理的端点。
      */
     gatewayEnabled: z.boolean().default(true),
+    /** 单配置覆盖工具调用超时（毫秒，仅 http） */
+    callTimeoutMs: z.number().int().min(1000).max(600_000).nullable().optional(),
   })
   .refine((v) => (v.transport === 'stdio' ? !!v.command : !!v.url), {
     message: 'stdio 需提供 command；http 需提供 url',
@@ -93,6 +95,12 @@ export const mcpConfigInfoSchema = z.object({
   subscribed: z.boolean(),
   /** 当前用户与该配置的订阅关系（none = 没订阅也没申请过） */
   subscriptionStatus: mcpSubscriptionStatusSchema,
+  /** HTTP MCP 工具目录同步元数据 */
+  toolsSyncStatus: z.enum(['idle', 'ok', 'error']).optional(),
+  toolsSyncedAt: z.string().nullable().optional(),
+  toolsSyncError: z.string().nullable().optional(),
+  callTimeoutMs: z.number().nullable().optional(),
+  toolCount: z.number().int().optional(),
   updatedAt: z.string(),
 });
 export type McpConfigInfo = z.infer<typeof mcpConfigInfoSchema>;
@@ -129,6 +137,8 @@ export type SubscribeMcpConfigRequest = z.infer<typeof subscribeMcpConfigSchema>
 /** 订阅结果：approved = 即时生效（Owner / 管理员 / 模板内已有），pending = 等审批 */
 export const subscribeMcpConfigResultSchema = z.object({
   status: z.enum(['pending', 'approved']),
+  requestId: z.string().nullable().optional(),
+  selfConfirm: z.boolean().optional(),
 });
 export type SubscribeMcpConfigResult = z.infer<typeof subscribeMcpConfigResultSchema>;
 
@@ -207,6 +217,8 @@ export const mcpGatewayCallSchema = z.object({
   status: z.number(),
   durationMs: z.number(),
   error: z.string().nullable(),
+  /** 调用入口：gateway / cli / mcp */
+  entry: z.enum(['gateway', 'cli', 'mcp']).optional(),
   createdAt: z.string(),
 });
 export type McpGatewayCall = z.infer<typeof mcpGatewayCallSchema>;

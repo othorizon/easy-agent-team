@@ -177,7 +177,7 @@ export function McpAccessCard({ origin }: { origin: string }) {
             </div>
 
             <p className="text-sm leading-relaxed text-muted-foreground">
-              接入后客户端会拿到平台全套工具（环境变量清单与取值、权限申请、经验搜索、求助、应用创建与 env、部署与日志）。
+              接入后客户端会拿到平台全套工具（统一能力搜索与团队 MCP 工具调用、Skill 阅读与订阅、环境变量清单与取值、权限申请、经验搜索、求助、应用创建与 env、部署与日志）。
               建议让 AI 先调一次 <InlineCode>get_platform_guide</InlineCode> 读平台使用指南——
               云端客户端没有 <InlineCode>eat sync</InlineCode> 那条路，行为规范只能靠它取回去。
             </p>
@@ -191,21 +191,21 @@ export function McpAccessCard({ origin }: { origin: string }) {
             </p>
             <div>
               <div className="mb-1.5 text-sm font-medium">Claude Code（macOS / Linux）</div>
-              <Cmd text="claude mcp add --scope user eat -- eat mcp" />
+              <Cmd text="claude mcp add --scope user eat -- eat mcp serve" />
             </div>
             <div>
               <div className="mb-1.5 text-sm font-medium">Claude Code（Windows）</div>
-              <Cmd text="claude mcp add --scope user eat -- cmd /c eat mcp" />
+              <Cmd text="claude mcp add --scope user eat -- cmd /c eat mcp serve" />
             </div>
             <p className="text-sm leading-relaxed text-muted-foreground">
               Windows 上 <InlineCode>eat</InlineCode> 实际是 <InlineCode>eat.cmd</InlineCode>，而 Node 出于安全不允许不经
               shell 直接拉起 <InlineCode>.cmd</InlineCode>，所以要加 <InlineCode>cmd /c</InlineCode>。其他 MCP
-              客户端：配置一个 stdio server，命令 <InlineCode>eat</InlineCode>、参数 <InlineCode>mcp</InlineCode>
-              （Windows 为命令 <InlineCode>cmd</InlineCode>、参数 <InlineCode>/c eat mcp</InlineCode>）。
+              客户端：配置一个 stdio server，命令 <InlineCode>eat</InlineCode>、参数 <InlineCode>mcp serve</InlineCode>
+              （Windows 为命令 <InlineCode>cmd</InlineCode>、参数 <InlineCode>/c eat mcp serve</InlineCode>）。
             </p>
             <p className="text-sm leading-relaxed text-muted-foreground">
               兜底写法（<InlineCode>eat</InlineCode> 不在 PATH，或客户端不走 shell）：命令{' '}
-              <InlineCode>node</InlineCode>、参数为 CLI 绝对路径加 <InlineCode>mcp</InlineCode>——类 Unix 是{' '}
+              <InlineCode>node</InlineCode>、参数为 CLI 绝对路径加 <InlineCode>mcp serve</InlineCode>——类 Unix 是{' '}
               <InlineCode>~/.eat/bin/eat.js</InlineCode>，Windows 是{' '}
               <InlineCode>%USERPROFILE%\.eat\bin\eat.js</InlineCode>。
             </p>

@@ -13,7 +13,7 @@ import {
 } from './protocol';
 
 /** 本 MCP server 实现自身的版本（工具集有增删时递增）。与 CLI 版本无关，云端客户端里显示的是它 */
-export const EAT_MCP_SERVER_VERSION = '1.0.0';
+export const EAT_MCP_SERVER_VERSION = '1.1.0';
 
 /** 工具执行失败时回给客户端的结构化错误（与 CLI stdio MCP 同形状，AI 两边看到的一致） */
 function toToolError(err: unknown): { error: string; message: string; details?: unknown } {

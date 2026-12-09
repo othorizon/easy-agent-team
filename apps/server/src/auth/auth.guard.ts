@@ -1,7 +1,7 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { FastifyRequest } from 'fastify';
-import { AuthUser, IS_PUBLIC_KEY, ROLES_KEY, ALLOW_INCOMPLETE_PROFILE } from './auth.decorators';
+import { AuthUser, IS_PUBLIC_KEY, ROLES_KEY, ALLOW_INCOMPLETE_PROFILE, WEB_ONLY_KEY } from './auth.decorators';
 import { AuthService } from './auth.service';
 import { AccountService } from './account.service';
 
@@ -40,6 +40,16 @@ export class AuthGuard implements CanActivate {
     ]);
     if (roles && roles.length > 0 && !roles.includes(user.role)) {
       throw new ForbiddenException({ error: 'FORBIDDEN', message: '需要管理员权限' });
+    }
+    const webOnly = this.reflector.getAllAndOverride<boolean>(WEB_ONLY_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (webOnly && user.tokenKind !== 'web') {
+      throw new ForbiddenException({
+        error: 'WEB_ONLY',
+        message: '该操作仅支持在 Web 控制台或飞书审批卡片中完成，不允许通过 CLI / API Key 执行',
+      });
     }
     const allowIncomplete = this.reflector.getAllAndOverride<boolean>(ALLOW_INCOMPLETE_PROFILE, [
       context.getHandler(), context.getClass(),

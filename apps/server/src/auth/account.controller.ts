@@ -1,10 +1,10 @@
 import { Body, Controller, Delete, Get, Patch, Post, Put } from '@nestjs/common';
 import {
-  updateAccountSchema, changePasswordSchema, sendWebhookCodeSchema, verifyWebhookSchema, notificationPreferencesSchema,
-  type UpdateAccountRequest, type NotificationPreferences,
+  updateAccountSchema, updateAccountSecuritySchema, changePasswordSchema, sendWebhookCodeSchema, verifyWebhookSchema, notificationPreferencesSchema,
+  type UpdateAccountRequest, type UpdateAccountSecurityRequest, type NotificationPreferences,
   patchNotificationPreferencesSchema, type PatchNotificationPreferencesRequest,
 } from '@eat/shared';
-import { AllowIncompleteProfile, CurrentUser, type AuthUser } from './auth.decorators';
+import { AllowIncompleteProfile, CurrentUser, WebOnly, type AuthUser } from './auth.decorators';
 import { ZodValidationPipe } from '../common/zod.pipe';
 import { AccountService } from './account.service';
 import { UserNotificationsService } from '../notify/user-notifications.service';
@@ -23,6 +23,15 @@ export class AccountController {
   @Patch()
   update(@CurrentUser() user: AuthUser, @Body(new ZodValidationPipe(updateAccountSchema)) dto: UpdateAccountRequest) {
     return this.account.update(user, dto);
+  }
+
+  @Patch('security')
+  @WebOnly()
+  updateSecurity(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(updateAccountSecuritySchema)) dto: UpdateAccountSecurityRequest,
+  ) {
+    return this.account.updateSecurity(user, dto);
   }
 
   @Post('password')

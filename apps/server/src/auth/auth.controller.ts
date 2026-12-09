@@ -46,7 +46,7 @@ export class AuthController {
   @AllowIncompleteProfile()
   @Get('whoami')
   whoami(@CurrentUser() user: AuthUser) {
-    const { tokenId: _tokenId, tokenKind: _tokenKind, ...rest } = user;
+    const { tokenId: _tokenId, tokenKind: _tokenKind, requireCliSelfConfirm: _rcsc, ...rest } = user;
     return rest;
   }
 

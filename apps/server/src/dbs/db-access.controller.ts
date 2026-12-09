@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Header, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { dbAccessDriftSchema, dbAccessDeletedSchema, dbAccessGrantQuerySchema, dbPersonalPasswordResetSchema, type DbAccessGrantQuery, dbAccessCredentialsSchema, dbAccessGrantInfoSchema, dbAccessGrantListSchema, dbCatalogInfoSchema, dbCatalogListSchema, grantDbAccessSchema, openDbAccessSchema, registerExternalDbSchema, revokeDbAccessSchema, type GrantDbAccessRequest, type OpenDbAccessRequest, type RegisterExternalDbRequest, type RevokeDbAccessRequest } from '@eat/shared';
-import { CurrentUser, type AuthUser } from '../auth/auth.decorators';
+import { CurrentUser, WebOnly, type AuthUser } from '../auth/auth.decorators';
 import { ZodValidationPipe } from '../common/zod.pipe';
 import { DbAccessRequests } from './db-access-requests';
 import { requestDbAccessSchema, dbAccessRequestResultSchema, type RequestDbAccess } from '@eat/shared';
@@ -29,6 +29,7 @@ export class DbAccessController {
   @Get('access/grants')
   async grants(@CurrentUser() user: AuthUser, @Query(new ZodValidationPipe(dbAccessGrantQuerySchema)) query: DbAccessGrantQuery) { return dbAccessGrantListSchema.parse(await this.access.listGrants(user, query.scope)); }
   @Post('access/catalog/:id/grants')
+  @WebOnly()
   async give(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body(new ZodValidationPipe(grantDbAccessSchema)) body: GrantDbAccessRequest) { return dbAccessGrantInfoSchema.parse(await this.access.give(user, id, body)); }
   @Post('access/catalog/:id/credentials')
   @Header('Cache-Control', 'no-store')

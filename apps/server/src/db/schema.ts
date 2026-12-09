@@ -22,6 +22,8 @@ export const users = pgTable('user', {
   bio: text('bio').notNull().default(''),
   allowHelp: boolean('allow_help').notNull().default(true),
   canNotifyAll: boolean('can_notify_all').notNull().default(false),
+  /** 开启后，CLI / MCP 申请本人原本已有权限的资源时需本人在网页或飞书确认 */
+  requireCliSelfConfirm: boolean('require_cli_self_confirm').notNull().default(false),
   email: text('email').notNull().unique(),
   role: text('role', { enum: ['admin', 'member'] })
     .notNull()
@@ -716,6 +718,14 @@ export const mcpConfigs = pgTable('mcp_config', {
    * 没有可代理的端点，建/改配置时会被强制为 false。
    */
   gatewayEnabled: boolean('gateway_enabled').notNull().default(true),
+  /** 工具目录同步状态（仅 transport=http） */
+  toolsSyncedAt: timestamp('tools_synced_at', { withTimezone: true }),
+  toolsSyncStatus: text('tools_sync_status', { enum: ['idle', 'ok', 'error'] })
+    .notNull()
+    .default('idle'),
+  toolsSyncError: text('tools_sync_error'),
+  /** 可选单配置工具调用超时覆盖（毫秒） */
+  callTimeoutMs: integer('call_timeout_ms'),
   ownerId: uuid('owner_id')
     .notNull()
     .references(() => users.id),
@@ -748,6 +758,8 @@ export const mcpSubscriptions = pgTable(
     reason: text('reason').notNull().default(''),
     decidedBy: uuid('decided_by').references(() => users.id),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
+    /** 触发自「CLI/MCP 本人确认」安全开关，仅申请人本人可见可批 */
+    selfConfirm: boolean('self_confirm').notNull().default(false),
     excluded: boolean('excluded').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -817,12 +829,40 @@ export const mcpGatewayCalls = pgTable(
     durationMs: integer('duration_ms').notNull().default(0),
     /** 网关侧拒绝或上游失败的简短原因（脱敏后），成功为空 */
     error: text('error'),
+    /** 调用入口：gateway=专属网关 URL 直连 / cli=eat mcp call / mcp=云端或本地 /mcp 元工具 */
+    entry: text('entry', { enum: ['gateway', 'cli', 'mcp'] })
+      .notNull()
+      .default('gateway'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index('mcp_gateway_call_config_idx').on(t.configId, t.createdAt),
     index('mcp_gateway_call_user_idx').on(t.userId, t.createdAt),
     index('mcp_gateway_call_created_idx').on(t.createdAt),
+  ],
+);
+
+/** HTTP MCP 工具目录索引（服务端同步缓存，供统一搜索、Schema 查阅、单工具管控开关使用） */
+export const mcpToolCatalog = pgTable(
+  'mcp_tool_catalog',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    configId: uuid('config_id')
+      .notNull()
+      .references(() => mcpConfigs.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    inputSchema: jsonb('input_schema').$type<Record<string, unknown>>().notNull().default({}),
+    outputSchema: jsonb('output_schema').$type<Record<string, unknown> | null>(),
+    annotations: jsonb('annotations').$type<Record<string, unknown>>().notNull().default({}),
+    enabled: boolean('enabled').notNull().default(true),
+    syncedAt: timestamp('synced_at', { withTimezone: true }).notNull().defaultNow(),
+    /** 上游 tools/list 暂未返回时软标记，保留 enabled=false 禁用配置，重新出现时清零 */
+    missingAt: timestamp('missing_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('mcp_tool_catalog_config_name_idx').on(t.configId, t.name),
+    index('mcp_tool_catalog_config_enabled_idx').on(t.configId, t.enabled),
   ],
 );
 
@@ -1067,6 +1107,8 @@ export const apps = pgTable('app', {
    * 管理员自己建的 / 挂载的应用创建即视为已授权。
    */
   deployApproved: boolean('deploy_approved').notNull().default(false),
+  /** 管理员开启 CLI/MCP 本人确认后，经 CLI/MCP 建应用的部署授权仅由本人确认 */
+  deploySelfConfirm: boolean('deploy_self_confirm').notNull().default(false),
   approvedBy: uuid('approved_by').references(() => users.id),
   approvedAt: timestamp('approved_at', { withTimezone: true }),
   /** 最近一次因未授权被拒的部署尝试：控制台据此把应用标成「待授权」 */
@@ -1233,6 +1275,7 @@ export const approvalRequests = pgTable('approval_request', {
   rejectionReason:text('rejection_reason'),closedReason:text('closed_reason'),execution:text('execution'),executionError:text('execution_error'),
   decidedBy:uuid('decided_by'),createdAt:timestamp('created_at',{withTimezone:true}).notNull().defaultNow(),decidedAt:timestamp('decided_at',{withTimezone:true}),
   remindedAt:timestamp('reminded_at',{withTimezone:true}),notificationError:text('notification_error'),
+  selfConfirm:boolean('self_confirm').notNull().default(false),
 }, t=>[
   uniqueIndex('approval_request_latest_idx').on(t.groupKey).where(sql`${t.latest}`),
   uniqueIndex('approval_request_pending_idx').on(t.groupKey).where(sql`${t.status}='pending'`),

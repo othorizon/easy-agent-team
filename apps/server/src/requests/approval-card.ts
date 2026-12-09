@@ -27,6 +27,7 @@ export interface ApprovalCardRow {
   requester_name: string | null;
   requester_email: string | null;
   approver_name: string | null;
+  self_confirm?: boolean;
 }
 
 /**
@@ -67,6 +68,7 @@ const row = (...buttons: Record<string, unknown>[]) => ({
 export function approvalCardLines(r: ApprovalCardRow, audience: 'approver' | 'requester'): string {
   const details = r.details ?? {};
   return [
+    ...(r.self_confirm ? ['确认方式：本人确认（由 CLI / MCP 发起）'] : []),
     `申请类型：${r.type_label ?? REQUEST_TYPES[r.type as keyof typeof REQUEST_TYPES] ?? r.type}`,
     `申请资源：${r.target_name}`,
     ...(r.detail_lines ?? []),
@@ -100,7 +102,7 @@ export function buildApprovalCard(
       ? r.status === 'approved' && r.execution === 'provisioning'
         ? ['wathet', '已批准 · 正在开通']
         : [RESULT_TEMPLATE[r.status] ?? 'grey', REQUEST_STATUSES[r.status as keyof typeof REQUEST_STATUSES] ?? r.status]
-      : ['blue', view === 'rejecting' ? '驳回申请' : '待审批提醒'];
+      : ['blue', view === 'rejecting' ? '驳回申请' : r.self_confirm ? '待本人确认' : '待审批提醒'];
   const detail = button('查看详情', 'default', { type: 'open_url', default_url: opts.detailUrl });
   const elements: Record<string, unknown>[] = [text(approvalCardLines(r, audience))];
   if (view === 'pending' && audience === 'approver') {

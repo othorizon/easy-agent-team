@@ -60,8 +60,12 @@ export class RequestTypes {
     return `CASE r.type ${this.all().map(t => `WHEN '${t.type}' THEN (${t[field] ?? fallback})`).join(' ')} ELSE ${fallback} END`;
   }
   visible() { return `(${this.expression('visible')})`; }
-  approver() { return `(${this.visible()} AND ($2='admin' OR (${this.expression('owner')})=$1) AND (${this.expression('approvable')}))`; }
-  scope() { return `(${this.visible()} AND (r.requester_id=$1 OR $2='admin' OR (${this.expression('owner')})=$1))`; }
+  approver() {
+    return `(CASE WHEN r.self_confirm THEN (${this.visible()} AND r.requester_id=$1 AND (${this.expression('approvable')})) ELSE (${this.visible()} AND ($2='admin' OR (${this.expression('owner')})=$1) AND (${this.expression('approvable')})) END)`;
+  }
+  scope() {
+    return `(CASE WHEN r.self_confirm THEN (${this.visible()} AND r.requester_id=$1) ELSE (${this.visible()} AND (r.requester_id=$1 OR $2='admin' OR (${this.expression('owner')})=$1)) END)`;
+  }
   dynamicSelect() {
     return `(${this.expression('approvalBlocker')}) approval_blocker,(${this.expression('presentationDetails')}) presentation_details,
       r.status||':'||coalesce(r.execution,'')||':'||coalesce((${this.expression('owner')})::text,'')||':'||coalesce((${this.expression('approvalBlocker')}),'')||':'||coalesce((${this.expression('presentationDetails')})::text,'') presentation_state`;

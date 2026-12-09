@@ -1,7 +1,7 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import * as bcrypt from 'bcryptjs';
-import type { UpdateAccountRequest } from '@eat/shared';
+import type { UpdateAccountRequest, UpdateAccountSecurityRequest } from '@eat/shared';
 import { DB, type Db } from '../db/db.module';
 import { users, apiTokens, registrationSettings } from '../db/schema';
 import { AuditService } from '../audit/audit.service';
@@ -33,6 +33,7 @@ export class AccountService {
   async get(user: AuthUser) {
     const [profile] = await this.db.select({
       id: users.id, name: users.name, email: users.email, role: users.role, bio: users.bio, allowHelp: users.allowHelp,
+      requireCliSelfConfirm: users.requireCliSelfConfirm,
     }).from(users).where(eq(users.id, user.id));
     return { ...profile, notification: await this.notifications.settings(user.id), onboarding: await this.onboarding(user) };
   }
@@ -40,6 +41,22 @@ export class AccountService {
   async update(user: AuthUser, dto: UpdateAccountRequest) {
     if (Object.keys(dto).length) await this.db.update(users).set(dto).where(eq(users.id, user.id));
     await this.audit.record({ actorId: user.id, action: 'user.profile_updated', targetType: 'user', targetId: user.id });
+    return this.get(user);
+  }
+
+  async updateSecurity(user: AuthUser, dto: UpdateAccountSecurityRequest) {
+    await this.db
+      .update(users)
+      .set({ requireCliSelfConfirm: dto.requireCliSelfConfirm })
+      .where(eq(users.id, user.id));
+    await this.audit.record({
+      actorId: user.id,
+      actorTokenId: user.tokenId,
+      action: 'user.security_updated',
+      targetType: 'user',
+      targetId: user.id,
+      meta: { requireCliSelfConfirm: dto.requireCliSelfConfirm },
+    });
     return this.get(user);
   }
 

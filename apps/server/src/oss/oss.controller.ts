@@ -24,7 +24,7 @@ import {
   type UpdateOssSpace,
   type UpdateOssSettings,
 } from '@eat/shared';
-import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators';
+import { CurrentUser, Roles, WebOnly, type AuthUser } from '../auth/auth.decorators';
 import { ZodValidationPipe } from '../common/zod.pipe';
 import { AuditService } from '../audit/audit.service';
 import { OssService } from './oss.service';
@@ -66,14 +66,14 @@ export class OssController {
   ) {
     return this.oss.publicRead(u, id, body.enabled);
   }
-  @Post('spaces/:id/approve') @Roles('admin') async approve(
+  @Post('spaces/:id/approve') @Roles('admin') @WebOnly() async approve(
     @CurrentUser() u: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     await this.requests.decideSource(u,'oss',id,{decision:'approved'});
     return this.oss.get(u,id);
   }
-  @Post('spaces/:id/reject') @Roles('admin') async reject(
+  @Post('spaces/:id/reject') @Roles('admin') @WebOnly() async reject(
     @CurrentUser() u: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(ossRejectSchema)) body: { reason: string },

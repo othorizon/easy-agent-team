@@ -33,7 +33,7 @@ import {
   type UserNotificationStatus,
 } from '@eat/shared';
 import { AuditService } from '../audit/audit.service';
-import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators';
+import { CurrentUser, Roles, WebOnly, type AuthUser } from '../auth/auth.decorators';
 import { ZodValidationPipe } from '../common/zod.pipe';
 import { DB, type Db } from '../db/db.module';
 import { apiTokens, users, userNotifications, githubAccounts, feishuBindings, dbPersonalRoles } from '../db/schema';
@@ -181,9 +181,10 @@ export class UsersController {
     return row;
   }
 
-  /** 重置密码（仅管理员）。吊销该用户全部 Token，强制重新登录 */
+  /** 重置密码（仅管理员，仅限 Web 端防 CLI Token 改密换 Web 会话绕过 @WebOnly）。吊销该用户全部 Token，强制重新登录 */
   @Post(':id/password')
   @Roles('admin')
+  @WebOnly()
   async resetPassword(
     @Param('id') id: string,
     @Body(new ZodValidationPipe(resetUserPasswordRequestSchema)) body: ResetUserPasswordRequest,

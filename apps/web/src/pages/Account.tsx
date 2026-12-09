@@ -248,7 +248,7 @@ export function AccountPage({ completion = false }: { completion?: boolean }) {
                   </div>
                 </SettingsSection>
               )}
-              {id === 'security' && <PasswordForm />}
+              {id === 'security' && <PasswordForm data={data} onUpdated={refresh} />}
             </div>
           ))}
         </div>
@@ -868,10 +868,19 @@ function NotificationPreferencesForm({
   );
 }
 
-function PasswordForm() {
+function PasswordForm({ data, onUpdated }: { data: AccountInfo; onUpdated: () => Promise<void> }) {
   const [oldPassword, setOldPassword] = useState('');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
+  const selfConfirm = useMutation({
+    mutationFn: (enabled: boolean) =>
+      api<AccountInfo>('PATCH', '/api/account/security', { requireCliSelfConfirm: enabled }),
+    onSuccess: async (_res, enabled) => {
+      await onUpdated();
+      toast.success(enabled ? '已开启 CLI / MCP 本人确认' : '已关闭 CLI / MCP 本人确认');
+    },
+    onError,
+  });
   const change = useMutation({
     mutationFn: () => api('POST', '/api/account/password', { oldPassword, password }),
     onSuccess: () => {
@@ -882,7 +891,35 @@ function PasswordForm() {
     onError,
   });
   return (
-    <AccountSection title="账户安全" description="定期更新密码，保护你的账户和平台访问凭证。">
+    <AccountSection title="账户安全" description="管理登录密码、CLI / MCP 权限确认策略及已授权设备。">
+      <div className="mb-8 rounded-lg border p-4">
+        <div className="flex items-start justify-between gap-6">
+          <div className="space-y-1">
+            <label htmlFor="require-cli-self-confirm" className="cursor-pointer text-sm font-semibold">
+              CLI / MCP 申请本人已有权限的资源时，需本人在网页或飞书确认
+            </label>
+            <p className="text-xs leading-5 text-muted-foreground">
+              默认关闭：CLI / MCP 申请你原本已有权限的资源（团队可见 Skill、你作为 Owner / 管理员可直接生效的 MCP、阿里云/数据库权限或应用部署授权）将直接生效。
+              开启后：CLI / MCP 发起此类申请会生成待确认单，仅推给你本人在网页或飞书卡片确认（管理员不代批、不收通知，CLI / MCP 不可自批）。
+            </p>
+            {data.requireCliSelfConfirm && !data.notification.connected && (
+              <p className="pt-1 text-xs text-warning">
+                你尚未绑定飞书通知，开启后将只在网页「权限申请」页待确认。
+                <Link to="/account?section=notifications" className="ml-1 underline">
+                  前往绑定飞书 →
+                </Link>
+              </p>
+            )}
+          </div>
+          <Switch
+            id="require-cli-self-confirm"
+            aria-label="CLI / MCP 申请本人已有权限的资源时，需本人在网页或飞书确认"
+            disabled={selfConfirm.isPending}
+            checked={data.requireCliSelfConfirm}
+            onCheckedChange={(checked) => selfConfirm.mutate(checked)}
+          />
+        </div>
+      </div>
       <form
         className="space-y-4"
         onSubmit={(e) => {

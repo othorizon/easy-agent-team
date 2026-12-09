@@ -12,6 +12,7 @@ import {
   type SkillFile,
   type SkillInfo,
   type SkillListResult,
+  type SubscribeSkillResult,
   type SyncSkill,
 } from '@eat/shared';
 import { Api } from '../client.js';
@@ -230,8 +231,44 @@ export async function skillList(opts: SkillListOpts = {}): Promise<void> {
   }
 }
 
-export async function skillSubscribe(slug: string): Promise<void> {
-  await Api.fromSaved().request('POST', `/api/skills/${slug}/subscribe`);
+export async function skillRead(slug: string, opts: { json?: boolean } = {}): Promise<void> {
+  const skill = await fetchExportable(slug);
+  if (opts.json) {
+    console.log(
+      JSON.stringify(
+        {
+          slug: skill.slug,
+          name: skill.name,
+          version: skill.version,
+          content: skill.content,
+          files: skill.files.map((f) => ({ path: f.path, executable: f.executable })),
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  process.stdout.write(skill.content.endsWith('\n') ? skill.content : `${skill.content}\n`);
+  if (skill.files.length > 0) {
+    console.error(
+      `提示：该 Skill 另含 ${skill.files.length} 个附属文件（${skill.files.map((f) => f.path).join(', ')}），需要读取时可用 eat skill export ${skill.slug}`,
+    );
+  }
+}
+
+export async function skillSubscribe(slug: string, opts: { reason?: string } = {}): Promise<void> {
+  const res = await Api.fromSaved().request<SubscribeSkillResult>(
+    'POST',
+    `/api/skills/${encodeURIComponent(slug)}/subscribe`,
+    { reason: opts.reason ?? '' },
+  );
+  if (res.status === 'pending') {
+    const idPart = res.requestId ? `（${res.requestId}）` : '';
+    console.log(`已提交本人确认单${idPart}：你开启了 CLI/MCP 本人确认开关，请在网页或飞书卡片确认后再运行 eat sync。`);
+    if (res.requestId) console.log(`查看进度：eat requests show ${res.requestId}`);
+    return;
+  }
   console.log(`已订阅 ${slug}，运行 eat sync 落地到本地`);
 }
 

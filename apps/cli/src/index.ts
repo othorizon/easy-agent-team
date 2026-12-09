@@ -37,11 +37,12 @@ import {
   registerAppBasicAuthCommands,
   runLogs,
 } from './commands/app.js';
-import { skillExport, skillList, skillPush, skillSubscribe, skillUnsubscribe } from './commands/skill.js';
+import { skillExport, skillList, skillPush, skillRead, skillSubscribe, skillUnsubscribe } from './commands/skill.js';
 import { selfUpdate } from './commands/self-update.js';
 import { sync } from './commands/sync.js';
 import { configGet, configList, configSet, configUnset } from './commands/config.js';
-import { startMcpServer } from './mcp.js';
+import { registerMcpCommands } from './commands/mcp.js';
+import { registerSearchCommand } from './commands/search.js';
 import { flushUpdateNotice } from './update.js';
 import { registerPortalCommands } from './commands/portal.js';
 import { registerFolioCommands } from './commands/folio.js';
@@ -69,6 +70,8 @@ program.command('whoami').description('查看当前登录身份').action(whoami)
 
 registerNotifyCommands(program);
 registerRequestCommands(program);
+registerSearchCommand(program);
+registerMcpCommands(program);
 registerFolioCommands(program);
 registerPortalCommands(program);
 registerLlmCommands(program);
@@ -164,12 +167,21 @@ skill
   .option('--full', '不截断触发描述（默认按显示宽度截断，一行一条）')
   .action(skillList);
 skill
+  .command('read <slug>')
+  .description('直接把平台上可见 skill 的 SKILL.md 打印到标准输出（不落盘、无需先 sync）')
+  .option('--json', '输出含元信息与附属文件清单的 JSON')
+  .action(skillRead);
+skill
   .command('export <slug>')
   .description('把平台上的 skill 下载到本地目录（SKILL.md + 附属文件，可直接编辑后 push）')
   .option('--out <dir>', '导出到指定目录（默认当前目录下的 <slug>/）')
   .option('--force', '目标目录非空时也导出（覆盖同名文件）')
   .action(skillExport);
-skill.command('subscribe <slug>').description('订阅 skill（eat sync 时落地本地）').action(skillSubscribe);
+skill
+  .command('subscribe <slug>')
+  .description('订阅 skill（eat sync 时落地本地；开启本人确认开关时将生成待确认单）')
+  .option('--reason <reason>', '可选：订阅用途说明（开启本人确认开关时会展示在确认单里）')
+  .action(skillSubscribe);
 skill.command('unsubscribe <slug>').description('退订 skill').action(skillUnsubscribe);
 
 const ask = program.command('ask').description('向团队真人求助、读取回复');
@@ -367,12 +379,7 @@ program
   .option('--force', '即使版本未变也重新下载覆盖')
   .action(selfUpdate);
 
-program
-  .command('mcp')
-  .description('启动 MCP server（stdio），把平台能力提供给本地 AI')
-  .action(startMcpServer);
-
-if (process.argv[2] !== 'mcp') {
+if (!(process.argv[2] === 'mcp' && process.argv[3] === 'serve')) {
   process.on('exit', flushUpdateNotice);
 }
 

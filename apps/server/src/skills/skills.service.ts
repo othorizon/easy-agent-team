@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
 import {
   BadRequestException,
   ConflictException,
@@ -16,6 +18,8 @@ import type {
   SkillListResult,
   SkillSubscriber,
   SkillVersionInfo,
+  SubscribeSkillRequest,
+  SubscribeSkillResult,
   SyncSkill,
   UpdateSkillContentRequest,
   UpdateSkillRequest,
@@ -32,8 +36,8 @@ import {
   type SkillBundleItem,
 } from '@eat/shared';
 import { AuditService } from '../audit/audit.service';
-import type { AuthUser } from '../auth/auth.decorators';
-import { DB, type Db } from '../db/db.module';
+import { needsSelfConfirm, type AuthUser } from '../auth/auth.decorators';
+import { DB, PG_POOL, type Db } from '../db/db.module';
 import { skills, skillSubscriptions, skillVersions, templateItems, users, userTemplateSelections } from '../db/schema';
 
 type SkillRow = typeof skills.$inferSelect;
@@ -61,6 +65,7 @@ function byteLen(s: string, encoding: 'utf8' | 'base64'): number {
 export class SkillsService {
   constructor(
     @Inject(DB) private readonly db: Db,
+    @Inject(PG_POOL) private readonly pool: Pool,
     private readonly audit: AuditService,
   ) {}
 
@@ -606,15 +611,126 @@ export class SkillsService {
     }
   }
 
-  async subscribe(user: AuthUser, slug: string) {
+  async subscribe(user: AuthUser, slug: string, dto: SubscribeSkillRequest = { reason: '' }): Promise<SubscribeSkillResult> {
     const skill = await this.getBySlug(slug);
-    if (!this.canSee(skill, user, await this.subscribedSkillIds(user.id))) {
+    const { subs, effective } = await this.effectiveSkillIds(user);
+    if (!this.canSee(skill, user, subs)) {
       throw new NotFoundException({ error: 'NOT_FOUND', message: `Skill ${slug} 不存在` });
+    }
+    if (effective.has(skill.id)) {
+      return { ok: true, status: 'approved' };
+    }
+    const groupKey = `skill:${skill.id}:${user.id}`;
+    if (needsSelfConfirm(user)) {
+      const client = await this.pool.connect();
+      let requestId: string;
+      let createdNew = false;
+      try {
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`approval-group:${groupKey}`]);
+        const { rows: [pending] } = await client.query(
+          `SELECT id FROM approval_request WHERE group_key=$1 AND status='pending' LIMIT 1`,
+          [groupKey],
+        );
+        if (pending) {
+          requestId = pending.id as string;
+        } else {
+          const sourceId = randomUUID();
+          await client.query(
+            `SELECT eat_request_record('skill',$1,$2,$3,$3,$4,$5,$6,$7,$8,'pending',NULL,NULL,NULL,NULL,now(),NULL,true,true)`,
+            [
+              sourceId,
+              skill.id,
+              user.id,
+              groupKey,
+              skill.name,
+              `/skills/${skill.slug}`,
+              dto.reason || '通过 CLI / MCP 订阅 Skill',
+              JSON.stringify({ slug: skill.slug, name: skill.name }),
+            ],
+          );
+          const { rows: [inserted] } = await client.query(
+            `SELECT id FROM approval_request WHERE group_key=$1 AND latest`,
+            [groupKey],
+          );
+          requestId = inserted.id as string;
+          createdNew = true;
+        }
+        await client.query('COMMIT');
+      } catch (e) {
+        await client.query('ROLLBACK');
+        throw e;
+      } finally {
+        client.release();
+      }
+      if (createdNew) {
+        await this.audit.record({
+          actorId: user.id,
+          actorTokenId: user.tokenId,
+          action: 'skill.subscribe_requested',
+          targetType: 'skill',
+          targetId: skill.id,
+          meta: { slug, selfConfirm: true, requestId },
+        });
+      }
+      return { ok: true, status: 'pending', requestId, selfConfirm: true };
     }
     // 捆绑的 skill 本就恒为订阅，这里照常写一条记录：万一之后取消捆绑，用户自己订过的仍然留着
     await this.writeSubscription(user.id, skill.id);
+    // 若此前有 CLI/MCP 发起的待确认单，在 Web 端手动订阅后同步闭环，避免残留待办
+    await this.pool.query(
+      `UPDATE approval_request SET status='approved',decided_by=$2,decided_at=now() WHERE group_key=$1 AND status='pending'`,
+      [groupKey, user.id],
+    );
     await this.audit.record({ actorId: user.id, action: 'skill.subscribed', targetType: 'skill', targetId: skill.id, meta: { slug } });
+    return { ok: true, status: 'approved' };
+  }
+
+  /** 统一审批中心回调：确认通过 Skill 订阅单（仅本人可确认） */
+  async approveSubscription(user: AuthUser, skillId: string, requestId: string) {
+    const [skill] = await this.db.select().from(skills).where(eq(skills.id, skillId)).limit(1);
+    if (!skill) throw new NotFoundException({ error: 'NOT_FOUND', message: 'Skill 已删除' });
+    const { subs } = await this.effectiveSkillIds(user);
+    if (!this.canSee(skill, user, subs)) {
+      throw new ForbiddenException({ error: 'FORBIDDEN', message: '无权订阅该 Skill' });
+    }
+    await this.writeSubscription(user.id, skill.id);
+    await this.pool.query(
+      `UPDATE approval_request SET status='approved',decided_by=$2,decided_at=now() WHERE id=$1 AND status='pending'`,
+      [requestId, user.id],
+    );
+    await this.pool.query(
+      `INSERT INTO approval_notification(request_id,event) VALUES($1,'approved') ON CONFLICT DO NOTHING`,
+      [requestId],
+    );
+    await this.audit.record({
+      actorId: user.id,
+      action: 'skill.subscribed',
+      targetType: 'skill',
+      targetId: skill.id,
+      meta: { slug: skill.slug, requestId, selfConfirm: true },
+    });
     return { ok: true };
+  }
+
+  /** 统一审批中心回调：驳回或撤回后的重新提交 */
+  async resubmitSubscription(user: AuthUser, row: any, client: PoolClient, reason: string) {
+    const [skill] = await this.db.select().from(skills).where(eq(skills.id, row.resource_id)).limit(1);
+    if (!skill) throw new ConflictException('Skill 已删除');
+    const { subs } = await this.effectiveSkillIds(user);
+    if (!this.canSee(skill, user, subs)) throw new ConflictException('该 Skill 已不可见');
+    if (needsSelfConfirm(user)) {
+      await client.query(
+        `SELECT eat_request_record('skill',$1,$2,$3,$3,$4,$5,$6,$7,$8,'pending',NULL,NULL,NULL,NULL,now(),NULL,true,true)`,
+        [row.source_id, skill.id, user.id, row.group_key, skill.name, `/skills/${skill.slug}`, reason || '通过 CLI / MCP 订阅 Skill', JSON.stringify({ slug: skill.slug, name: skill.name })],
+      );
+      return;
+    }
+    await this.writeSubscription(user.id, skill.id);
+    await client.query(
+      `SELECT eat_request_record('skill',$1,$2,$3,$3,$4,$5,$6,$7,$8,'approved',NULL,NULL,NULL,$3,now(),now(),true,true)`,
+      [row.source_id, skill.id, user.id, row.group_key, skill.name, `/skills/${skill.slug}`, reason || '订阅 Skill', JSON.stringify({ slug: skill.slug, name: skill.name })],
+    );
   }
 
   async unsubscribe(user: AuthUser, slug: string) {

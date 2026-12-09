@@ -6,6 +6,8 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   buildEatTools,
   basicAuthUsernameSchema,
+  callMcpToolRequestSchema,
+  capabilitySearchQuerySchema,
   createAccessRequestSchema,
   createAppBasicAuthSchema,
   createAppSchema,
@@ -15,6 +17,8 @@ import {
   matchDbAssignments,
   resolveDbInstance,
   platformGuideSyncSkill,
+  subscribeMcpConfigSchema,
+  subscribeSkillSchema,
   updateAppEnvSchema,
   updateAppSchema,
   variableKeySchema,
@@ -23,6 +27,7 @@ import {
 } from '@eat/shared';
 import { z } from 'zod';
 import type { AuthUser } from '../auth/auth.decorators';
+import { CapabilitiesService } from '../capabilities/capabilities.service';
 import { DbsService } from '../dbs/dbs.service';
 import { AppsService } from '../deploy/apps.service';
 import { DeployService } from '../deploy/deploy.service';
@@ -31,7 +36,10 @@ import { EnvsService } from '../envs/envs.service';
 import { ExperiencesService } from '../help/experiences.service';
 import { HelpService } from '../help/help.service';
 import { HelpersService } from '../help/helpers.service';
+import { McpConfigsService } from '../mcp-configs/mcp-configs.service';
+import { McpHubService } from '../mcp-hub/mcp-hub.service';
 import { FolioToolsService } from '../sites/folio-tools.service';
+import { SkillsService } from '../skills/skills.service';
 import { isFolioTool } from '@eat/shared';
 
 /** 工具入参先过一遍 zod：模型给的参数什么形状都可能，错就回结构化的 VALIDATION_FAILED，别让它撞进服务层 */
@@ -91,6 +99,10 @@ export class McpToolsService {
     private readonly folioTools: FolioToolsService,
     private readonly ossTools: OssToolsService,
     private readonly requests: RequestsService,
+    private readonly capabilities: CapabilitiesService,
+    private readonly mcpHub: McpHubService,
+    private readonly mcpConfigs: McpConfigsService,
+    private readonly skills: SkillsService,
   ) {}
 
   listTools(): EatToolDef[] {
@@ -103,6 +115,48 @@ export class McpToolsService {
     if (isFolioTool(name)) return this.folioTools.call(user, name, rawArgs);
     const args = (rawArgs ?? {}) as Record<string, unknown>;
     switch (name) {
+      // ---------- 统一能力搜索与团队 MCP Hub ----------
+      case 'search_capabilities': {
+        return this.capabilities.search(user, parse(capabilitySearchQuerySchema, args));
+      }
+      case 'list_mcp_servers': {
+        return this.mcpHub.listServers(user);
+      }
+      case 'get_mcp_tool_schema': {
+        const { server, tool } = parse(z.object({ server: slugArg, tool: z.string().min(1).max(200) }), args);
+        return this.mcpHub.getToolSchema(user, server, tool);
+      }
+      case 'call_mcp_tool': {
+        return this.mcpHub.callTool(user, parse(callMcpToolRequestSchema, args), 'mcp', ip);
+      }
+      case 'subscribe_mcp': {
+        const { server, reason } = parse(
+          z.object({ server: slugArg, reason: z.string().max(500).optional() }),
+          args,
+        );
+        return this.mcpConfigs.subscribe(user, server, parse(subscribeMcpConfigSchema, { reason: reason ?? '' }));
+      }
+      case 'read_skill': {
+        const { slug } = parse(z.object({ slug: slugArg }), args);
+        const detail = await this.skills.detail(user, slug);
+        return {
+          slug: detail.slug,
+          name: detail.name,
+          description: detail.description,
+          version: detail.currentVersion,
+          subscribed: detail.subscribed,
+          content: detail.content,
+          files: detail.files.map((f) => ({ path: f.path, executable: f.executable })),
+        };
+      }
+      case 'subscribe_skill': {
+        const { slug, reason } = parse(
+          z.object({ slug: slugArg, reason: z.string().max(500).optional() }),
+          args,
+        );
+        return this.skills.subscribe(user, slug, parse(subscribeSkillSchema, { reason: reason ?? '' }));
+      }
+
       case 'list_requests': return this.requests.list(user,parse(requestListSchema,{...args,scope:'mine'}));
       case 'get_request_status': return this.requests.get(user,parse(z.object({requestId:z.string().uuid()}),args).requestId);
       // ---------- 平台指南（只有远程接入有：云端客户端没有 eat sync 那条路） ----------

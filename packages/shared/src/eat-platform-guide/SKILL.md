@@ -21,7 +21,7 @@ EAT（easy-agent-team）统一管理团队资源、权限与审计。终端可�
 | 申请模型 Key、查询额度、编写模型调用代码 | [LLM API](references/llm-api.md) | 个人 Key、可用模型及 New API 官方调用文档 |
 | 创建应用、配置 env、部署或排查服务 | [应用与部署](references/applications.md) | Git 源、整体 env 覆盖、部署授权与日志 |
 | 发布网页、演示、报告或处理页面反馈 | [Folio](references/folio.md) | 静态产物、先确认访问范围、版本与评论 |
-| 分享或订阅 Skill、连接团队 MCP | [Skill 与 MCP](references/skills-and-mcp.md) | 多文件 Skill、订阅、个人 MCP 接入地址 |
+| 搜索团队能力（MCP/Skill）、直接调用团队 MCP 工具或订阅 Skill | [Skill 与 MCP](references/skills-and-mcp.md) | `eat search` 混搜、`eat mcp schema/call` 调用、`eat skill read` 阅读、订阅与确认 |
 | 查团队经验、求助、查询用户或发送通知 | [经验与协作](references/collaboration.md) | 先 `search_experiences`，再发起求助；Codex 会话中每次求助必须携带当前会话的 applink 回调 |
 | 同步落点、CLI/Skill 更新提示 | [同步与更新](references/updates.md) | 沿用配置落点，按用户授权范围更新 |
 

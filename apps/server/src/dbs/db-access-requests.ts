@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { DbAccessRequestResult, RequestDbAccess } from '@eat/shared';
 import { AuditService } from '../audit/audit.service';
-import type { AuthUser } from '../auth/auth.decorators';
+import { needsSelfConfirm, type AuthUser } from '../auth/auth.decorators';
 import { PG_POOL } from '../db/db.module';
 import type { RequestAction, RequestType } from '../requests/request-types';
 import { DbAccessService } from './db-access.service';
@@ -28,12 +28,12 @@ export class DbAccessRequests {
     if (pending.rowCount) throw new ConflictException('同一个库已有待审批申请，请先撤回原申请');
     return c;
   }
-  private async record(client: PoolClient, user: AuthUser, catalogId: string, dto: RequestDbAccess, sourceId = randomUUID()) {
+  private async record(client: PoolClient, user: AuthUser, catalogId: string, dto: RequestDbAccess, sourceId = randomUUID(), selfConfirm = false) {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`approval-group:db-access:${catalogId}:${user.id}`]);
     const c = await this.validate(client, user, catalogId, dto.level);
-    await client.query(`SELECT eat_request_record('db-access',$1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',NULL,NULL,NULL,NULL,now(),NULL,true)`,
+    await client.query(`SELECT eat_request_record('db-access',$1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',NULL,NULL,NULL,NULL,now(),NULL,true,$10)`,
       [sourceId, c.id, user.id, c.owner_id, `db-access:${c.id}:${user.id}`, `${c.db_name} @ ${c.instance_name}`, '/db?tab=access', dto.reason,
-        JSON.stringify({ catalogId: c.id, instanceId: c.instance_id, instanceName: c.instance_name, dbName: c.db_name, level: dto.level })]);
+        JSON.stringify({ catalogId: c.id, instanceId: c.instance_id, instanceName: c.instance_name, dbName: c.db_name, level: dto.level }), selfConfirm]);
     return (await client.query(`SELECT id FROM approval_request WHERE group_key=$1 AND latest`, [`db-access:${c.id}:${user.id}`])).rows[0].id as string;
   }
   async submit(user: AuthUser, catalogId: string, dto: RequestDbAccess): Promise<DbAccessRequestResult> {
@@ -45,8 +45,10 @@ export class DbAccessRequests {
       // Serialize duplicate submissions, including first rounds with no snapshot yet.
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`approval-group:db-access:${catalogId}:${user.id}`]);
       const c = await this.validate(client, user, catalogId, dto.level);
-      direct = user.role === 'admin' || c.owner_id === user.id;
-      if (!direct) requestId = await this.record(client, user, catalogId, dto);
+      const canDirect = user.role === 'admin' || c.owner_id === user.id;
+      const selfConfirm = canDirect && needsSelfConfirm(user);
+      direct = canDirect && !selfConfirm;
+      if (!direct) requestId = await this.record(client, user, catalogId, dto, undefined, selfConfirm);
       await client.query('COMMIT');
     } catch (e) { await client.query('ROLLBACK'); throw e; }
     finally { client.release(); }
@@ -60,8 +62,9 @@ export class DbAccessRequests {
   }
   private async resubmit({ row, client, user, reason }: RequestAction) {
     const { rows: [catalog] } = await client.query('SELECT owner_id FROM db_catalog WHERE id=$1', [row.resource_id]);
-    if (user.role !== 'admin' && catalog?.owner_id !== user.id)
-      return this.record(client, user, row.resource_id, { level: row.details.level, reason: reason! }, row.source_id);
+    const canDirect = user.role === 'admin' || catalog?.owner_id === user.id;
+    if (!canDirect || needsSelfConfirm(user))
+      return this.record(client, user, row.resource_id, { level: row.details.level, reason: reason! }, row.source_id, canDirect && needsSelfConfirm(user));
     // 重提时权限可能已经变化。自己可管理时复用直接申请，保留已处理的历史轮次。
     // 这里不持目录行锁，避免等实例执行锁时阻塞同实例正在保存配置的操作。
     const result = await this.submit(user, row.resource_id, { level: row.details.level, reason: reason! });

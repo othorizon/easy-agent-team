@@ -88,7 +88,7 @@ export class RequestNotifications implements OnModuleInit, OnModuleDestroy {
         `SELECT u.id,n.webhook_url,n.webhook_secret_encrypted,n.verified_at,b.open_id FROM "user" u
         LEFT JOIN user_notification n ON n.user_id=u.id
         LEFT JOIN feishu_binding b ON b.user_id=u.id AND b.app_id=$4
-        WHERE u.status='active' AND coalesce(n.${submitted ? 'notify_approval_request' : 'notify_approval_result'},true)
+        WHERE u.status='active' AND (${submitted && r.self_confirm ? 'true' : `coalesce(n.${submitted ? 'notify_approval_request' : 'notify_approval_result'},true)`})
         AND $1::uuid IS NOT NULL AND $2::text IS NOT NULL AND $3::uuid IS NOT NULL AND $5::uuid IS NOT NULL AND ${submitted ? `(SELECT ${this.types.forViewer('u.id', 'u.role')} FROM approval_request r WHERE r.id=$5)` : `u.id=$1`}`,
         [r.requester_id, r.type, r.resource_id, feishu.appId, r.id],
       );

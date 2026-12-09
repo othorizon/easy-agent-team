@@ -12,7 +12,7 @@ import {
   type SubscribeMcpConfigRequest,
   type UpsertMcpConfigRequest,
 } from '@eat/shared';
-import { CurrentUser, type AuthUser } from '../auth/auth.decorators';
+import { CurrentUser, WebOnly, type AuthUser } from '../auth/auth.decorators';
 import { ZodValidationPipe } from '../common/zod.pipe';
 import { McpConfigsService } from './mcp-configs.service';
 
@@ -41,6 +41,7 @@ export class McpConfigsController {
   }
 
   @Post('subscription-requests/:id/decision')
+  @WebOnly()
   decide(
     @Param('id') id: string,
     @Body(new ZodValidationPipe(decideMcpSubscriptionSchema)) body: DecideMcpSubscriptionRequest,
@@ -80,6 +81,7 @@ export class McpConfigsController {
   }
 
   @Post(':slug/subscribers')
+  @WebOnly()
   addSubscriber(
     @Param('slug') slug: string,
     @Body(new ZodValidationPipe(addMcpSubscriberSchema)) body: AddMcpSubscriberRequest,

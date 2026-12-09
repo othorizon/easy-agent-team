@@ -23,11 +23,12 @@ import type {
 } from '@eat/shared';
 import { ENV_REF_PATTERN } from '@eat/shared';
 import { AuditService } from '../audit/audit.service';
-import type { AuthUser } from '../auth/auth.decorators';
+import { needsSelfConfirm, type AuthUser } from '../auth/auth.decorators';
 import { DB, type Db } from '../db/db.module';
-import { mcpConfigs, mcpSubscriptions, templateItems, users, userTemplateSelections } from '../db/schema';
+import { approvalRequests, mcpConfigs, mcpSubscriptions, templateItems, users, userTemplateSelections } from '../db/schema';
 import { EnvsService } from '../envs/envs.service';
 import { McpGatewayService } from '../mcp-gateway/mcp-gateway.service';
+import { McpCatalogService } from '../mcp-hub/mcp-catalog.service';
 import { McpSubscriptionsService, type SubscriptionSets } from './mcp-subscriptions.service';
 
 type ConfigRow = typeof mcpConfigs.$inferSelect;
@@ -45,6 +46,7 @@ export class McpConfigsService {
     private readonly audit: AuditService,
     private readonly subs: McpSubscriptionsService,
     private readonly gateway: McpGatewayService,
+    private readonly catalog: McpCatalogService,
   ) {}
 
   /**
@@ -95,6 +97,7 @@ export class McpConfigsService {
     sets: SubscriptionSets,
     user: AuthUser,
     gatewayUrl: string | null,
+    toolCount?: number,
   ): McpConfigInfo {
     const upstream = this.canSeeUpstream(row, user);
     return {
@@ -116,6 +119,11 @@ export class McpConfigsService {
       ownerName,
       subscribed: sets.effective.has(row.id),
       subscriptionStatus: this.statusOf(row.id, sets),
+      toolsSyncStatus: row.toolsSyncStatus,
+      toolsSyncedAt: row.toolsSyncedAt?.toISOString() ?? null,
+      toolsSyncError: row.toolsSyncError,
+      callTimeoutMs: row.callTimeoutMs,
+      ...(toolCount !== undefined ? { toolCount } : {}),
       updatedAt: row.updatedAt.toISOString(),
     };
   }
@@ -155,9 +163,17 @@ export class McpConfigsService {
       .orderBy(asc(mcpConfigs.slug));
     const sets = await this.subscriptionSets(user.id);
     const visible = rows.filter((r) => this.canSee(r.config, user, sets));
+    const counts = await this.catalog.countsByConfigIds(visible.map((r) => r.config.id));
     return Promise.all(
       visible.map(async (r) =>
-        this.toInfo(r.config, r.ownerName, sets, user, await this.gatewayUrlFor(r.config, user, sets)),
+        this.toInfo(
+          r.config,
+          r.ownerName,
+          sets,
+          user,
+          await this.gatewayUrlFor(r.config, user, sets),
+          counts.get(r.config.id)?.total ?? 0,
+        ),
       ),
     );
   }
@@ -180,6 +196,9 @@ export class McpConfigsService {
       visibility: dto.visibility,
       // stdio 没有可代理的端点，无论前端传什么都按不走网关处理
       gatewayEnabled: dto.transport === 'http' ? dto.gatewayEnabled : false,
+      ...(dto.callTimeoutMs !== undefined
+        ? { callTimeoutMs: dto.transport === 'http' ? dto.callTimeoutMs : null }
+        : {}),
     };
     if (existing) {
       if (existing.ownerId !== user.id && user.role !== 'admin') {
@@ -188,6 +207,7 @@ export class McpConfigsService {
       [row] = await this.db.update(mcpConfigs).set({ ...values, updatedAt: new Date() }).where(eq(mcpConfigs.id, existing.id)).returning();
       // 改了上游地址/凭证就别再让请求走旧缓存
       this.gateway.invalidateUpstream(row.id);
+      this.catalog.invalidateDirectCache(row.id);
       // 关掉网关后原来的专属地址必须立刻作废，否则它会继续替所有人代理
       if (existing.gatewayEnabled && !row.gatewayEnabled) await this.gateway.revokeAll(row.id);
     } else {
@@ -205,6 +225,9 @@ export class McpConfigsService {
       targetId: row.id,
       meta: { slug: dto.slug },
     });
+    if (row.transport === 'http') {
+      this.catalog.triggerAsyncSync(row.id, user);
+    }
     const [owner] = await this.db.select({ name: users.name }).from(users).where(eq(users.id, row.ownerId));
     const sets = await this.subscriptionSets(user.id);
     return this.toInfo(row, owner?.name ?? '', sets, user, await this.gatewayUrlFor(row, user, sets));
@@ -231,29 +254,60 @@ export class McpConfigsService {
     // 已经批过的别再动它：成员手上有一条 approved 时重复点订阅不能把自己打回 pending
     if (sets.approved.has(row.id)) return { status: 'approved' };
 
-    const autoApprove = this.canApprove(row, user) || sets.template.has(row.id);
+    const canAuto = this.canApprove(row, user) || sets.template.has(row.id);
+    const selfConfirm = canAuto && needsSelfConfirm(user);
+    const autoApprove = canAuto && !selfConfirm;
+
+    // 已经存在待审批记录且本次仍是 pending：幂等返回现有申请 id，不重复冲突
+    if (!autoApprove && sets.pending.has(row.id)) {
+      const [existingSub] = await this.db
+        .select({ id: mcpSubscriptions.id, selfConfirm: mcpSubscriptions.selfConfirm })
+        .from(mcpSubscriptions)
+        .where(and(eq(mcpSubscriptions.userId, user.id), eq(mcpSubscriptions.configId, row.id)))
+        .limit(1);
+      const [existingReq] = existingSub
+        ? await this.db
+            .select({ id: approvalRequests.id })
+            .from(approvalRequests)
+            .where(and(eq(approvalRequests.type, 'mcp'), eq(approvalRequests.sourceId, existingSub.id), eq(approvalRequests.latest, true)))
+            .limit(1)
+        : [];
+      return { status: 'pending', requestId: existingReq?.id ?? null, selfConfirm: existingSub?.selfConfirm ?? selfConfirm };
+    }
+
     const now = new Date();
     const values = {
       source: 'manual' as const,
       excluded: false,
       status: autoApprove ? ('approved' as const) : ('pending' as const),
       reason: dto.reason,
+      selfConfirm,
       decidedBy: autoApprove ? user.id : null,
       decidedAt: autoApprove ? now : null,
     };
-    await this.db
+    const [subRow] = await this.db
       .insert(mcpSubscriptions)
       .values({ userId: user.id, configId: row.id, ...values })
-      .onConflictDoUpdate({ target: [mcpSubscriptions.userId, mcpSubscriptions.configId], set: values });
+      .onConflictDoUpdate({ target: [mcpSubscriptions.userId, mcpSubscriptions.configId], set: values })
+      .returning({ id: mcpSubscriptions.id });
     await this.syncGatewayAccess(user.id, row, sets.effective.has(row.id));
+    let requestId: string | null = null;
+    if (values.status === 'pending' && subRow) {
+      const [reqRow] = await this.db
+        .select({ id: approvalRequests.id })
+        .from(approvalRequests)
+        .where(and(eq(approvalRequests.type, 'mcp'), eq(approvalRequests.sourceId, subRow.id), eq(approvalRequests.latest, true)))
+        .limit(1);
+      requestId = reqRow?.id ?? null;
+    }
     await this.audit.record({
       actorId: user.id,
       action: autoApprove ? 'mcp_config.subscribed' : 'mcp_config.subscribe_requested',
       targetType: 'mcp_config',
       targetId: row.id,
-      meta: { slug },
+      meta: { slug, ...(selfConfirm ? { selfConfirm: true } : {}) },
     });
-    return { status: values.status };
+    return { status: values.status, ...(requestId ? { requestId } : {}), ...(selfConfirm ? { selfConfirm: true } : {}) };
   }
 
   /** 退订；申请还在 pending 时等于撤回申请 */
@@ -297,13 +351,19 @@ export class McpConfigsService {
       eq(mcpSubscriptions.source, 'manual'),
       or(
         eq(mcpSubscriptions.status, 'pending'),
+        eq(mcpSubscriptions.selfConfirm, true),
         and(isNotNull(mcpSubscriptions.decidedBy), ne(mcpSubscriptions.decidedBy, mcpSubscriptions.userId)),
       ),
     );
+    // 本人确认单（selfConfirm=true）仅申请人本人可见，其他管理员或 Owner 不代批、不可见
+    const scope = or(
+      and(eq(mcpSubscriptions.selfConfirm, false), this.approverScope(user)),
+      and(eq(mcpSubscriptions.selfConfirm, true), eq(mcpSubscriptions.userId, user.id)),
+    );
     const where =
       query.status === 'pending'
-        ? and(eq(mcpSubscriptions.status, 'pending'), isRequest, this.approverScope(user))
-        : and(isRequest, this.approverScope(user));
+        ? and(eq(mcpSubscriptions.status, 'pending'), isRequest, scope)
+        : and(isRequest, scope);
     const rows = await this.db
       .select({
         sub: mcpSubscriptions,
@@ -344,7 +404,19 @@ export class McpConfigsService {
     if (!row) throw new NotFoundException({ error: 'NOT_FOUND', message: '订阅申请不存在' });
     const config = (await this.db.select().from(mcpConfigs).where(eq(mcpConfigs.id, row.configId)).limit(1))[0];
     if (!config) throw new NotFoundException({ error: 'NOT_FOUND', message: 'MCP 配置已删除' });
-    if (!this.canApprove(config, user)) {
+    if (row.selfConfirm) {
+      if (row.userId !== user.id) {
+        throw new ForbiddenException({ error: 'FORBIDDEN', message: '仅申请人本人可确认该申请' });
+      }
+      // 确认时复核当前是否仍具备直接订阅资格，防管理员降权或移出模板后靠旧确认单越权自批
+      const currentSets = await this.subscriptionSets(user.id);
+      if (!this.canApprove(config, user) && !currentSets.template.has(config.id)) {
+        throw new ForbiddenException({
+          error: 'FORBIDDEN',
+          message: '你当前已无该配置的直接订阅资格，无法本人确认，请重新提交由负责人或管理员审批',
+        });
+      }
+    } else if (!this.canApprove(config, user)) {
       throw new ForbiddenException({ error: 'FORBIDDEN', message: '仅配置 Owner 或管理员可审批' });
     }
     if (row.status !== 'pending') throw new ConflictException({ error: 'CONFLICT', message: '该申请已被处理' });

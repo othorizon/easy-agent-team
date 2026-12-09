@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const REQUEST_TYPES = {
   env: '环境变量读取',
   mcp: 'MCP 配置订阅',
+  skill: 'Skill 订阅',
   db: '数据库申请',
   'db-access': '数据库权限',
   oss: 'OSS 空间申请',
@@ -16,7 +17,7 @@ export const REQUEST_STATUSES = {
   withdrawn: '已撤回',
   invalid: '已失效',
 } as const;
-export const requestTypeSchema = z.enum(['env', 'mcp', 'db', 'oss', 'app', 'db-access', 'aliyun']);
+export const requestTypeSchema = z.enum(['env', 'mcp', 'skill', 'db', 'oss', 'app', 'db-access', 'aliyun']);
 export const requestStatusSchema = z.enum(['pending', 'approved', 'rejected', 'withdrawn', 'invalid']);
 export const requestListSchema = z.object({
   scope: z.enum(['inbox', 'mine', 'history', 'resource']).default('mine'),
@@ -79,6 +80,8 @@ export interface ApprovalRequest {
   canResubmit: boolean;
   canRemind: boolean;
   notificationError: string | null;
+  /** 由「CLI / MCP 本人确认」安全开关触发的确认单，仅申请人本人可见可批 */
+  selfConfirm?: boolean;
 }
 export interface ApprovalRequestPage {
   types?: Record<string, string>;
