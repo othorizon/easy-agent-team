@@ -1,0 +1,198 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const errors = [];
+
+function checkDrizzleMigrations() {
+  const drizzleDir = join(repoRoot, 'apps/server/drizzle');
+  const journalPath = join(drizzleDir, 'meta/_journal.json');
+  const journal = JSON.parse(readFileSync(journalPath, 'utf8'));
+
+  if (!Array.isArray(journal.entries) || journal.entries.length === 0) {
+    errors.push('drizzle: meta/_journal.json has no migration entries.');
+    return 0;
+  }
+
+  const seenTags = new Set();
+  let prevWhen = -Infinity;
+
+  for (let i = 0; i < journal.entries.length; i++) {
+    const entry = journal.entries[i];
+    if (entry.idx !== i) {
+      errors.push(
+        `drizzle: entry "${entry.tag}" has idx=${entry.idx}, expected ${i}. Fix: keep idx sequential starting from 0.`,
+      );
+    }
+    if (typeof entry.when !== 'number' || !Number.isFinite(entry.when) || entry.when <= prevWhen) {
+      errors.push(
+        `drizzle: entry "${entry.tag}" has when=${entry.when}, which is not strictly greater than previous when=${prevWhen}. Drizzle silently skips non-monotonic migrations (决策 84). Fix: set when > ${prevWhen}.`,
+      );
+    }
+    prevWhen = typeof entry.when === 'number' ? entry.when : prevWhen;
+
+    if (typeof entry.tag !== 'string' || !entry.tag) {
+      errors.push(`drizzle: entry at idx=${i} is missing a valid tag.`);
+      continue;
+    }
+    if (seenTags.has(entry.tag)) {
+      errors.push(`drizzle: duplicate migration tag "${entry.tag}" in meta/_journal.json.`);
+    }
+    seenTags.add(entry.tag);
+
+    const expectedPrefix = `${String(i).padStart(4, '0')}_`;
+    if (!entry.tag.startsWith(expectedPrefix)) {
+      errors.push(
+        `drizzle: entry "${entry.tag}" does not start with "${expectedPrefix}". Fix: align numeric prefix with idx.`,
+      );
+    }
+
+    const sqlPath = join(drizzleDir, `${entry.tag}.sql`);
+    if (!existsSync(sqlPath)) {
+      errors.push(
+        `drizzle: journal references "${entry.tag}" but apps/server/drizzle/${entry.tag}.sql does not exist.`,
+      );
+    } else if (readFileSync(sqlPath, 'utf8').trim().length === 0) {
+      errors.push(`drizzle: apps/server/drizzle/${entry.tag}.sql is empty.`);
+    }
+  }
+
+  const sqlFiles = readdirSync(drizzleDir).filter((f) => f.endsWith('.sql')).sort();
+  for (const file of sqlFiles) {
+    const tag = file.slice(0, -4);
+    if (!seenTags.has(tag)) {
+      errors.push(
+        `drizzle: apps/server/drizzle/${file} is not registered in meta/_journal.json (will never run).`,
+      );
+    }
+  }
+
+  return journal.entries.length;
+}
+
+function normalizeDockerfileFromBuilder(content) {
+  const lines = content.split(/\r?\n/);
+  const builderIdx = lines.findIndex((line) => /^FROM\s+\S+\s+AS\s+builder\b/i.test(line.trim()));
+  if (builderIdx === -1) return null;
+
+  const out = [];
+  for (let i = builderIdx; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (/^ENV\s+TZ=/.test(trimmed)) continue;
+    if (/^FROM\s+\S+\s+AS\s+builder\b/i.test(trimmed)) {
+      out.push('FROM <builder-base> AS builder');
+      continue;
+    }
+    if (/^FROM\s+\S+$/i.test(trimmed)) {
+      out.push('FROM <runtime-base>');
+      continue;
+    }
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function checkDockerfileParity() {
+  const mainPath = join(repoRoot, 'Dockerfile');
+  const cnPath = join(repoRoot, 'Dockerfile_cn');
+  const mainLines = normalizeDockerfileFromBuilder(readFileSync(mainPath, 'utf8'));
+  const cnLines = normalizeDockerfileFromBuilder(readFileSync(cnPath, 'utf8'));
+
+  if (!mainLines || !cnLines) {
+    errors.push('docker: could not locate `FROM ... AS builder` stage in Dockerfile or Dockerfile_cn.');
+    return;
+  }
+
+  const maxLen = Math.max(mainLines.length, cnLines.length);
+  for (let i = 0; i < maxLen; i++) {
+    if (mainLines[i] !== cnLines[i]) {
+      errors.push(
+        `docker: Dockerfile and Dockerfile_cn diverged at builder/runtime instruction #${i + 1}:\n` +
+          `    Dockerfile   : ${mainLines[i] ?? '<EOF>'}\n` +
+          `    Dockerfile_cn: ${cnLines[i] ?? '<EOF>'}\n` +
+          '    Fix: keep build & runtime stages in Dockerfile and Dockerfile_cn synchronized.',
+      );
+      return;
+    }
+  }
+}
+
+function walkScripts(dir, matchExt, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === 'dist') continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) walkScripts(full, matchExt, out);
+    else if (matchExt(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+function checkShellScripts() {
+  const shFiles = walkScripts(repoRoot, (name) => name.endsWith('.sh')).sort();
+  for (const file of shFiles) {
+    const firstLine = readFileSync(file, 'utf8').split(/\r?\n/, 1)[0] ?? '';
+    const shellBin = /\/sh\b/.test(firstLine) && !/bash/.test(firstLine) ? 'sh' : 'bash';
+    try {
+      execFileSync(shellBin, ['-n', file], { stdio: 'pipe' });
+    } catch (err) {
+      const stderr = err?.stderr?.toString()?.trim() || String(err);
+      errors.push(`shell (${shellBin} -n): ${relative(repoRoot, file)} failed syntax check:\n    ${stderr}`);
+    }
+  }
+  return shFiles.length;
+}
+
+function checkPythonScripts() {
+  const pyFiles = walkScripts(repoRoot, (name) => name.endsWith('.py')).sort();
+  if (pyFiles.length === 0) return 0;
+  try {
+    execFileSync(
+      'python3',
+      [
+        '-B',
+        '-c',
+        'import ast, sys\nfor p in sys.argv[1:]:\n    ast.parse(open(p, encoding="utf-8").read(), filename=p)\n',
+        ...pyFiles,
+      ],
+      { stdio: 'pipe' },
+    );
+  } catch (err) {
+    const stderr = err?.stderr?.toString()?.trim() || String(err);
+    errors.push(`python (ast.parse): syntax check failed:\n    ${stderr}`);
+  }
+  return pyFiles.length;
+}
+
+function checkMjsScripts() {
+  const scriptsDir = join(repoRoot, 'scripts');
+  if (!existsSync(scriptsDir) || !statSync(scriptsDir).isDirectory()) return 0;
+  const mjsFiles = walkScripts(scriptsDir, (name) => name.endsWith('.mjs')).sort();
+  for (const file of mjsFiles) {
+    try {
+      execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
+    } catch (err) {
+      const stderr = err?.stderr?.toString()?.trim() || String(err);
+      errors.push(`node --check: ${relative(repoRoot, file)} failed syntax check:\n    ${stderr}`);
+    }
+  }
+  return mjsFiles.length;
+}
+
+const migrationCount = checkDrizzleMigrations();
+checkDockerfileParity();
+const shCount = checkShellScripts();
+const pyCount = checkPythonScripts();
+const mjsCount = checkMjsScripts();
+
+if (errors.length > 0) {
+  console.error(`Repository invariant check failed with ${errors.length} error(s):\n`);
+  for (const err of errors) console.error(`  - ${err}`);
+  process.exit(1);
+}
+
+console.log(
+  `Repository invariant checks passed (${migrationCount} migrations, Dockerfile parity, ${shCount} sh, ${pyCount} py, ${mjsCount} mjs).`,
+);
