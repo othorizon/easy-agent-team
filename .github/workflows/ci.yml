@@ -96,20 +96,6 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2]
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: dev
-          POSTGRES_DB: eat_test
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports:
-          - 5433:5432
-        options: >-
-          --health-cmd "pg_isready -U dev -d eat_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -119,6 +105,37 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+
+      - name: Start PostgreSQL 16 (trust for dev, SCRAM for other roles)
+        run: |
+          set -euo pipefail
+          cat > /tmp/pg_hba.conf <<'EOF'
+          local all all trust
+          host all dev all trust
+          host all all all scram-sha-256
+          EOF
+          chmod 644 /tmp/pg_hba.conf
+          docker run -d \
+            --name eat-test-pg \
+            -p 127.0.0.1:5433:5432 \
+            -e POSTGRES_USER=dev \
+            -e POSTGRES_PASSWORD=dev \
+            -e POSTGRES_DB=eat_test \
+            -v /tmp/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro \
+            postgres:16-alpine \
+            -c hba_file=/etc/postgresql/pg_hba.conf
+
+          for i in $(seq 1 30); do
+            if docker exec eat-test-pg pg_isready -h 127.0.0.1 -p 5432 -U dev -d eat_test >/dev/null 2>&1; then
+              docker exec eat-test-pg psql -h 127.0.0.1 -U dev -d eat_test -c "SHOW hba_file;"
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              docker logs eat-test-pg
+              exit 1
+            fi
+            sleep 1
+          done
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -131,6 +148,10 @@ jobs:
           TEST_DATABASE_URL: postgres://dev@127.0.0.1:5433/eat_test
           TEST_PROVISIONER_PG_IMAGE: postgres:16-alpine
         run: pnpm --filter @eat/server exec vitest run --shard=${{ matrix.shard }}/2
+
+      - name: Stop PostgreSQL 16
+        if: always()
+        run: docker rm -f eat-test-pg || true
 
   docker-smoke:
     name: Docker Build & Smoke
