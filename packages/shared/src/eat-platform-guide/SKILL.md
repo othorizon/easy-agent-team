@@ -1,6 +1,6 @@
 ---
 name: eat-platform-guide
-description: 通过团队 EAT 平台获取内部配置与密钥、申请数据库分配、数据库权限、阿里云权限或 OSS 存储、管理或调用 LLM API、创建部署应用、发布 Folio、同步 Skill/MCP、查询团队经验与求助、查询用户和发送通知。当任务涉及 EAT 资源、eat CLI、平台 MCP 或这些平台操作报错时使用；普通编程和非 EAT 服务不需要本 Skill。
+description: 通过团队 EAT 平台获取内部配置与密钥、申请数据库分配、数据库权限、阿里云权限或 OSS 存储、管理或调用 LLM API、创建部署应用、发布 Folio、搜索团队能力、直接调用团队 MCP 工具、同步或订阅 Skill/MCP、查询团队经验与求助、查询用户和发送通知。当任务涉及 EAT 资源、eat CLI、搜索团队可用工具或 Skill、调用平台/团队 MCP 或这些平台操作报错时使用；普通编程和非 EAT 服务不需要本 Skill。
 ---
 
 # eat 平台使用指南

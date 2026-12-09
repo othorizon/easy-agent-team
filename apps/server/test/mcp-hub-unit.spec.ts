@@ -113,6 +113,16 @@ beforeAll(async () => {
           res.write(`event: message\ndata: ${note}\n\nevent: message\ndata: ${ans}\n\n`);
           return;
         }
+        if (msg.params?.name === 't2-ended') {
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          const ans = JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: { content: [{ type: 'text', text: `ended:${msg.params.arguments?.x}` }], isError: false },
+          });
+          res.end(`event: message\ndata: ${ans}\n\n`);
+          return;
+        }
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(
           JSON.stringify({
@@ -173,6 +183,10 @@ describe('McpUpstreamClient & response parsing', () => {
     const ok = await client.callTool(target, 't2', { x: 7 });
     expect(ok.isError).toBe(false);
     expect(ok.content[0].text).toBe('ok:7');
+
+    const okEnded = await client.callTool(target, 't2-ended', { x: 9 });
+    expect(okEnded.isError).toBe(false);
+    expect(okEnded.content[0].text).toBe('ended:9');
 
     const fail = await client.callTool(target, 't1', {});
     expect(fail.isError).toBe(true);

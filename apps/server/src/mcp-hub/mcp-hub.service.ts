@@ -6,6 +6,7 @@ import {
   HttpException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { and, asc, eq, isNull } from 'drizzle-orm';
@@ -35,6 +36,8 @@ const DEFAULT_CALL_TIMEOUT_MS = 60_000;
 
 @Injectable()
 export class McpHubService {
+  private readonly logger = new Logger(McpHubService.name);
+
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly subs: McpSubscriptionsService,
@@ -257,11 +260,13 @@ export class McpHubService {
       if (err instanceof UpstreamRejected) {
         status = 502;
         errorMsg = err.message;
+        this.logger.warn(`MCP Hub 上游拒绝 slug=${config.slug} tool=${dto.tool} reason=${err.message}`);
         throw new BadGatewayException({ error: 'MCP_UPSTREAM_REJECTED', message: err.message });
       }
       if (err instanceof McpUpstreamError) {
         status = err.httpStatus;
         errorMsg = err.message;
+        this.logger.warn(`MCP Hub 上游错误 slug=${config.slug} tool=${dto.tool} code=${err.code} status=${err.httpStatus} msg=${err.message}`);
         if (err.httpStatus === 504) {
           throw new GatewayTimeoutException({ error: err.code, message: err.message });
         }
@@ -274,6 +279,7 @@ export class McpHubService {
       }
       status = 502;
       errorMsg = '调用上游 MCP 失败';
+      this.logger.warn(`MCP Hub 未预期异常 slug=${config.slug} tool=${dto.tool} err=${(err as Error)?.name ?? 'Error'}: ${(err as Error)?.message ?? String(err)}`);
       throw new BadGatewayException({ error: 'MCP_UPSTREAM_ERROR', message: errorMsg });
     } finally {
       // 严守既有基线：只记 method、工具名、入口和耗时，绝不记 arguments

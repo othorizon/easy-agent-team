@@ -361,7 +361,7 @@ describe('MCP Hub, Capability Search & Self-Confirm Security', () => {
       token: memberCliToken,
       payload: { server: 'sentry', tool: 'list_issues', arguments: { project: 'web-api' } },
     });
-    expect(okCall.status).toBe(201);
+    expect(okCall.status, JSON.stringify(okCall.body)).toBe(201);
     expect(okCall.body.isError).toBe(false);
     const parsedOut = JSON.parse(okCall.body.content[0].text);
     expect(parsedOut).toEqual({ project: 'web-api', count: 2, authSeen: true });

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type * as http from 'node:http';
 import type { McpToolAnnotations } from '@eat/shared';
 import type { UpstreamTarget } from '../mcp-gateway/mcp-gateway.service';
@@ -41,6 +41,20 @@ interface JsonRpcResponseEnvelope {
   id?: string | number | null;
   result?: Record<string, unknown>;
   error?: { code?: number; message?: string; data?: unknown };
+}
+
+function drainResponse(res: http.IncomingMessage): Promise<void> {
+  return new Promise((resolve) => {
+    if (res.complete || res.readableEnded || res.destroyed) {
+      resolve();
+      return;
+    }
+    const finish = () => resolve();
+    res.once('end', finish);
+    res.once('close', finish);
+    res.once('error', finish);
+    res.resume();
+  });
 }
 
 function readBodyLimited(res: http.IncomingMessage, maxBytes: number): Promise<string> {
@@ -115,7 +129,7 @@ function readSseResponseIncremental(
     const done = (envelope: JsonRpcResponseEnvelope) => {
       if (settled) return;
       settled = true;
-      res.destroy();
+      if (!res.complete && !res.readableEnded) res.destroy();
       resolve(envelope);
     };
     const fail = (err: Error) => {
@@ -239,6 +253,8 @@ export function parseMcpHttpResponse(
  */
 @Injectable()
 export class McpUpstreamClient {
+  private readonly logger = new Logger(McpUpstreamClient.name);
+
   private async sendRpc(
     target: UpstreamTarget,
     body: Record<string, unknown>,
@@ -272,7 +288,7 @@ export class McpUpstreamClient {
         throw new McpUpstreamError('上游 MCP 服务返回重定向，平台出于安全策略拒绝跟随', 502, 'MCP_UPSTREAM_REDIRECT');
       }
       if (status === 202 || status === 204) {
-        res.resume();
+        await drainResponse(res);
         return { status, sessionId: nextSession };
       }
 
@@ -301,6 +317,10 @@ export class McpUpstreamClient {
       if (controller.signal.aborted) {
         throw new McpUpstreamError(`调用上游 MCP 超时（${Math.round(timeoutMs / 1000)} 秒）`, 504, 'MCP_UPSTREAM_TIMEOUT');
       }
+      const e = err as { code?: unknown; message?: unknown };
+      this.logger.warn(
+        `MCP 上游请求异常 method=${String(body.method ?? '-')} code=${String(e?.code ?? '-')} msg=${String(e?.message ?? err).slice(0, 200)}`,
+      );
       throw new McpUpstreamError('无法连接到上游 MCP 服务，请稍后重试或联系配置负责人', 502, 'MCP_UPSTREAM_UNREACHABLE');
     } finally {
       clearTimeout(timer);
@@ -321,7 +341,7 @@ export class McpUpstreamClient {
         },
         signal: controller.signal,
       });
-      res.resume();
+      await drainResponse(res);
     } catch {
       // 会话清理失败不影响主流程
     } finally {
