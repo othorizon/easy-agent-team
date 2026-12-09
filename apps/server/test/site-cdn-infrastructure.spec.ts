@@ -133,7 +133,7 @@ describe('CDN certificate, signing and DNS adapter contracts', () => {
     });
     row.resources.certificateFingerprint = 'expected';
     await expect(f.service.verify(base, row, 'cdn.example.net', true)).rejects.toThrow('边缘证书尚未');
-    probe.mockImplementation(async (_host, _address, uri, headers) => {
+    probe.mockImplementation(async (_host, _address, uri) => {
       if (uri.endsWith('probe.css'))
         return {
           status: 200,

@@ -13,7 +13,7 @@ import { AiService } from '../ai/ai.service';
 import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.decorators';
 import { DB, type Db } from '../db/db.module';
-import { experiences, helpMessages, helpRequests, skills, skillSubscriptions, skillVersions, users } from '../db/schema';
+import { experiences, helpMessages, helpRequests, skills, skillSubscriptions, skillVersions } from '../db/schema';
 import { SkillsService } from '../skills/skills.service';
 
 const DISTILL_SYSTEM_PROMPT = `你是团队知识沉淀助手。把一次"求助问答"整理成一份可复用的 SKILL.md。

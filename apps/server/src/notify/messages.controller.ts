@@ -47,7 +47,7 @@ export class MessagesController {
       meta: { title: body.title, all: body.all, recipientIds: selected.map(p => p.id) } });
     // 每批最多 5 个请求；失败仅标记当前接收人，不中止或重发已成功的通知。
     for (let start = 0; start < selected.length; start += 5) {
-      await Promise.all(selected.slice(start, start + 5).map(async (person, offset) => {
+      await Promise.all(selected.slice(start, start + 5).map(async (_person, offset) => {
         const result = recipients[start + offset];
         if (result.status !== 'ready') return;
         try {

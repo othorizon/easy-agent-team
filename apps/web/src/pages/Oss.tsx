@@ -28,9 +28,8 @@ import {
 import { Confirm } from '../components/confirm';
 import { DataTable, type DataTableColumn } from '../components/data-table';
 import { Empty } from '../components/empty';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { SettingsLoadError, SettingsLoading } from '../components/settings';
-import { formatDateTime } from '../lib/format';
 import { useQueryParams } from '../lib/use-query-params';
 
 const statuses = {

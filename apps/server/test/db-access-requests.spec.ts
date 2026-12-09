@@ -3,7 +3,6 @@ process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? 'postgres://dev@127.
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import * as bcrypt from 'bcryptjs';
-import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { randomUUID } from 'node:crypto';

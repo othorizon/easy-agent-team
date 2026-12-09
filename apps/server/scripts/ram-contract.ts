@@ -306,7 +306,7 @@ export class GuardedBucket {
   beforeRequest: () => void = () => {};
   lastAction = 'Unspecified';
   private readonly adminClient: BucketClient;
-  constructor(private readonly admin: RamCredentials, readonly manifest: ContractManifest,
+  constructor(admin: RamCredentials, readonly manifest: ContractManifest,
     private readonly persist: Persist, private readonly factory: BucketFactory) { this.adminClient = factory(admin); }
   private async request<T>(fn: () => Promise<T>, action = 'Unspecified'): Promise<T> {
     this.lastAction = action; this.beforeRequest(); return fn();

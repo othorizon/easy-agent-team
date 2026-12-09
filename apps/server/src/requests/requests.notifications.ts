@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import type { Pool } from 'pg';
-import { REQUEST_TYPES, REQUEST_STATUSES } from '@eat/shared';
+import { REQUEST_STATUSES } from '@eat/shared';
 import { PG_POOL } from '../db/db.module';
 import { WebhookService } from '../notify/webhook.service';
 import { decryptSecret } from '../common/crypto';
