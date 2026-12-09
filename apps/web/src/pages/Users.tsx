@@ -124,7 +124,7 @@ export function UsersPage() {
   const currentPage = Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)));
   const columns: DataTableColumn<UserRow>[] = [
     { accessorKey: 'name', header: '用户', cell: ({ row: { original: row } }) => <div className="max-w-36 sm:max-w-56">
-      <div className="flex items-center gap-2"><span className="truncate font-medium" title={row.name}>{row.name}</span>{row.id === me?.id && <span className="text-xs text-muted-foreground">我</span>}</div>
+      <div className="flex items-center gap-2"><Tip content={row.name}><span className="truncate font-medium">{row.name}</span></Tip>{row.id === me?.id && <span className="text-xs text-muted-foreground">我</span>}</div>
       <Tip content={row.email}><span className="block truncate text-xs text-muted-foreground">{row.email}</span></Tip>
     </div> },
     { accessorKey: 'role', header: '角色', meta: { hideBelow: 'md' }, cell: ({ row: { original: row } }) =>
