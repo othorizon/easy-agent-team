@@ -44,7 +44,7 @@ it('0037 升级至当前版本保留数据库凭证、飞书配置与绑定、�
     await migrate(drizzle(pool), { migrationsFolder: resolve('drizzle') });
     for (let i = 0; i < tables.length; i++) {
       const after = (await pool.query(`select * from ${tables[i]}`)).rows;
-      const expected = before[i].rows.map(row => tables[i] === '"user"' ? { ...row, can_notify_all: false }
+      const expected = before[i].rows.map(row => tables[i] === '"user"' ? { ...row, can_notify_all: false, require_cli_self_confirm: false }
         : tables[i] === 'help_request' ? { ...row, reply_callback_url: null }
         : tables[i] === 'db_instance' ? { ...row, cleanup_error: null } : row);
       expect(after).toEqual(expected);

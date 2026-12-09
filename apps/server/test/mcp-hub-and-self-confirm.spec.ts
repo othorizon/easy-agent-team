@@ -187,9 +187,18 @@ function startFakeAiServer(): Promise<void> {
         res.end(JSON.stringify({ error: 'boom' }));
         return;
       }
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+        messages?: Array<{ role?: string; content?: string }>;
+      };
+      const userPrompt = body.messages?.find((m) => m.role === 'user')?.content ?? '';
+      const toolMatch = userPrompt.match(/^(T\d+)\s*\|\s*mcp\s*\|\s*sentry\/list_issues\b/m);
+      const skillMatch = userPrompt.match(/^(S\d+)\s*\|\s*skill\s*\|\s*incident-guide\b/m);
       const content = fakeAiMode.badJson
         ? 'sorry I cannot rank'
-        : JSON.stringify({ tools: ['T0'], skills: ['S0'] });
+        : JSON.stringify({
+            tools: toolMatch ? [toolMatch[1]] : ['T0'],
+            skills: skillMatch ? [skillMatch[1]] : ['S0'],
+          });
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -250,8 +259,8 @@ describe('MCP Hub, Capability Search & Self-Confirm Security', () => {
     // 1. 准备环境变量凭证（成员无读取权限）
     expect((await api('POST', '/api/envs', { token: adminWebToken, payload: { slug: 'ops', name: '运维凭证' } })).status).toBe(201);
     expect(
-      (await api('PUT', '/api/envs/ops/variables/SENTRY_TOKEN', { token: adminWebToken, payload: { value: 'sntry-secret-999' } })).status,
-    ).toBe(200);
+      (await api('POST', '/api/envs/ops/variables', { token: adminWebToken, payload: { key: 'SENTRY_TOKEN', value: 'sntry-secret-999' } })).status,
+    ).toBe(201);
 
     // 2. 创建经网关分发的 HTTP MCP + 直连 HTTP MCP + stdio MCP
     const created = await api('POST', '/api/mcp-configs', {
@@ -427,12 +436,13 @@ describe('MCP Hub, Capability Search & Self-Confirm Security', () => {
       },
     });
 
-    // 1. 无 AI 配置时：关键词分组搜索（且不泄露私有 Skill）
+    // 1. 无 AI 配置时：关键词分组搜索（且不泄露私有 Skill；已禁用的 sentry/delete_issue 不出现）
     const kwRes = await api('GET', '/api/capabilities/search?q=Sentry', { token: memberCliToken });
     expect(kwRes.status).toBe(200);
     expect(kwRes.body.searchMode).toBe('keyword');
-    expect(kwRes.body.tools.map((t: any) => t.name)).toContain('list_issues');
-    expect(kwRes.body.tools.map((t: any) => t.name)).not.toContain('delete_issue'); // 已禁用
+    const sentryTools = kwRes.body.tools.filter((t: any) => t.server === 'sentry').map((t: any) => t.name);
+    expect(sentryTools).toContain('list_issues');
+    expect(sentryTools).not.toContain('delete_issue'); // 已禁用
 
     const kwSkill = await api('GET', '/api/capabilities/search?q=%E6%8E%92%E6%9F%A5%E6%95%85%E9%9A%9C', {
       token: memberCliToken,
@@ -440,10 +450,14 @@ describe('MCP Hub, Capability Search & Self-Confirm Security', () => {
     expect(kwSkill.body.skills.map((s: any) => s.slug)).toEqual(['incident-guide']);
 
     // 2. 启用平台 AI → 语义检索命中无字面重叠的查询 + 命中缓存
-    await api('PUT', '/api/ai/settings', {
-      token: adminWebToken,
-      payload: { apiBaseUrl: fakeAiUrl, apiKey: 'sk-fake', model: 'mock-gpt', enabled: true },
-    });
+    expect(
+      (
+        await api('PUT', '/api/admin/ai-settings', {
+          token: adminWebToken,
+          payload: { apiBaseUrl: fakeAiUrl, apiKey: 'sk-fake', model: 'mock-gpt', enabled: true },
+        })
+      ).status,
+    ).toBe(200);
     const beforeCalls = fakeAiMode.callCount;
     const aiRes = await api('GET', '/api/capabilities/search?q=%E6%9F%A5%E7%9C%8B%E7%94%9F%E4%BA%A7%E5%B4%A9%E6%BA%83', {
       token: memberCliToken,
@@ -477,7 +491,7 @@ describe('MCP Hub, Capability Search & Self-Confirm Security', () => {
         headers: {
           authorization: `Bearer ${key}`,
           'content-type': 'application/json',
-          accept: 'application/json',
+          accept: 'application/json, text/event-stream',
         },
         payload: { jsonrpc: '2.0', id: 1, method, params },
       });

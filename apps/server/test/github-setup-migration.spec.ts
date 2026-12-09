@@ -34,6 +34,8 @@ it('adds the setup wizard without changing existing App credentials, approval, m
         expect(after[0]).toMatchObject(before[i].rows[0]);
         expect(after[0].revision).toMatch(/^[a-f0-9-]{36}$/);
         expect(after[0].connection_state).toBe('app_ready');
+      } else if (tables[i] === 'app') {
+        expect(after).toEqual(before[i].rows.map((row) => ({ ...row, deploy_self_confirm: false })));
       } else expect(after).toEqual(before[i].rows);
     }
     expect((await pool.query('select * from github_setup_state')).rows).toEqual([]);
