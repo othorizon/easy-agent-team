@@ -3,7 +3,8 @@ import { z } from 'zod';
 export const REPLY_MESSAGE_PLACEHOLDER = '{message}';
 export const REPLY_REDIRECT_PATH = '/redirect';
 export const REPLY_REDIRECT_MAX_LENGTH = 65536;
-const placeholder = /\{message\}|%7Bmessage%7D/gi;
+const PLACEHOLDER_SOURCE = String.raw`\{message\}|%7Bmessage%7D`;
+const createPlaceholderRegex = () => new RegExp(PLACEHOLDER_SOURCE, 'gi');
 const blockedSchemes = new Set([
   'javascript:', 'data:', 'vbscript:', 'file:', 'blob:', 'about:', 'filesystem:',
   'chrome:', 'chrome-extension:', 'edge:', 'resource:', 'view-source:',
@@ -22,17 +23,17 @@ export function isReplyRedirectUrl(value: string): boolean {
 }
 
 export const replyCallbackUrlSchema = z.string().max(4096).refine((value) => {
-  const matches = [...value.matchAll(placeholder)];
+  const matches = [...value.matchAll(createPlaceholderRegex())];
   if (!matches.length) return false;
   // 占位符只允许在路径、查询参数或片段中，不能改变协议或目标主机。
   const authority = value.match(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]+/i)?.[0];
   return !!authority && matches.every((match) => match.index! >= authority.length)
-    && isReplyRedirectUrl(value.replace(placeholder, 'message'));
+    && isReplyRedirectUrl(value.replace(createPlaceholderRegex(), 'message'));
 }, '回复回调 URL 必须是有效的网页或应用深链接，并在路径、查询参数或片段中包含 {message} 占位符');
 
 export function resolveReplyCallbackUrl(template: string, message: string): string {
   replyCallbackUrlSchema.parse(template);
-  const target = template.replace(placeholder, () => encodeURIComponent(message));
+  const target = template.replace(createPlaceholderRegex(), () => encodeURIComponent(message));
   if (!isReplyRedirectUrl(target)) throw new Error('回复回调 URL 展开后无效或过长，请减少消息占位符或缩短链接');
   return target;
 }

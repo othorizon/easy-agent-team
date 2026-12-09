@@ -1,7 +1,7 @@
 import { ForbiddenException, Inject, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { and, desc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import type { McpGatewayCall, McpGatewayCallList, McpGatewayCallQuery } from '@eat/shared';
-import { ENV_REF_PATTERN } from '@eat/shared';
+import { collectEnvRefs, replaceEnvRefs } from '@eat/shared';
 import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.decorators';
 import { loadConfig } from '../config';
@@ -256,20 +256,12 @@ export class McpGatewayService implements OnModuleInit, OnModuleDestroy {
     const stamp = config.updatedAt.getTime();
     const cached = this.upstreamCache.get(config.id);
 
-    const refs = new Map<string, Set<string>>();
-    const collect = (value: string) => {
-      for (const m of value.matchAll(new RegExp(ENV_REF_PATTERN.source, 'g'))) {
-        if (!refs.has(m[1])) refs.set(m[1], new Set());
-        refs.get(m[1])!.add(m[2]);
-      }
-    };
-    collect(config.url ?? '');
-    Object.values(config.headers).forEach(collect);
+    const refs = collectEnvRefs([config.url ?? '', ...Object.values(config.headers)]);
 
     const resolved = refs.size > 0 ? await this.envs.readValuesForGateway(refs) : new Map<string, string>();
     const missing: string[] = [];
     const render = (value: string) =>
-      value.replace(ENV_REF_PATTERN, (whole, envSlug: string, key: string) => {
+      replaceEnvRefs(value, (whole, envSlug, key) => {
         const hit = resolved.get(`${envSlug}/${key}`);
         if (hit === undefined) {
           missing.push(`${envSlug}/${key}`);
