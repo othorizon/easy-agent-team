@@ -21,7 +21,7 @@ import type {
   SubscribeMcpConfigResult,
   UpsertMcpConfigRequest,
 } from '@eat/shared';
-import { ENV_REF_PATTERN } from '@eat/shared';
+import { collectEnvRefs, replaceEnvRefs } from '@eat/shared';
 import { AuditService } from '../audit/audit.service';
 import { needsSelfConfirm, type AuthUser } from '../auth/auth.decorators';
 import { DB, type Db } from '../db/db.module';
@@ -604,17 +604,9 @@ export class McpConfigsService {
     );
 
     // 汇总所有引用，按环境批量解值（一次审计一条）
-    const refsByEnv = new Map<string, Set<string>>();
-    const collect = (value: string) => {
-      for (const m of value.matchAll(new RegExp(ENV_REF_PATTERN.source, 'g'))) {
-        if (!refsByEnv.has(m[1])) refsByEnv.set(m[1], new Set());
-        refsByEnv.get(m[1])!.add(m[2]);
-      }
-    };
-    for (const c of visible) {
-      Object.values(c.env).forEach(collect);
-      Object.values(c.headers).forEach(collect);
-    }
+    const refsByEnv = collectEnvRefs(
+      visible.flatMap((c) => [...Object.values(c.env), ...Object.values(c.headers)]),
+    );
     const resolved = new Map<string, string>();
     const denied = new Map<string, string>();
     for (const [envSlug, keys] of refsByEnv) {
@@ -630,7 +622,7 @@ export class McpConfigsService {
     const directEntries = visible.map((c) => {
       const unresolved: RenderedMcpConfig['unresolved'] = [];
       const render = (value: string) =>
-        value.replace(ENV_REF_PATTERN, (whole, envSlug: string, key: string) => {
+        replaceEnvRefs(value, (whole, envSlug, key) => {
           const hit = resolved.get(`${envSlug}/${key}`);
           if (hit !== undefined) return hit;
           unresolved.push({
