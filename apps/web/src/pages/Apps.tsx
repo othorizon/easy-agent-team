@@ -25,7 +25,6 @@ import { useEffect, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { api, ApiError, getStoredUser } from '../api';
-import { InlineCode } from '../components/code';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { DokployAppPicker } from '../components/dokploy-app-picker';
 import { Empty } from '../components/empty';

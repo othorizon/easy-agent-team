@@ -256,7 +256,7 @@ export class DbsService {
     return this.toInfos(rows);
   }
 
-  async listAll(user: AuthUser): Promise<DbAssignmentInfo[]> {
+  async listAll(): Promise<DbAssignmentInfo[]> {
     const rows = await this.db
       .select()
       .from(dbAssignments)
