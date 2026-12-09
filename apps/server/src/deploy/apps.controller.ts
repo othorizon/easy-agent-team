@@ -1,12 +1,16 @@
 import { RequestsService } from '../requests/requests.service';
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put } from '@nestjs/common';
 import {
+  createAppBasicAuthSchema,
   createAppSchema,
   mountAppSchema,
+  updateAppBasicAuthSchema,
   updateAppEnvSchema,
   updateAppSchema,
+  type CreateAppBasicAuthRequest,
   type CreateAppRequest,
   type MountAppRequest,
+  type UpdateAppBasicAuthRequest,
   type UpdateAppEnvRequest,
   type UpdateAppRequest,
 } from '@eat/shared';
@@ -127,5 +131,41 @@ export class AppsController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.apps.setEnv(user, slug, body);
+  }
+
+  // ---------- 应用 Basic Auth（Dokploy security） ----------
+
+  @Get('apps/:slug/basic-auth')
+  listBasicAuth(@Param('slug') slug: string, @CurrentUser() user: AuthUser) {
+    return this.apps.listBasicAuth(user, slug);
+  }
+
+  @Post('apps/:slug/basic-auth')
+  createBasicAuth(
+    @Param('slug') slug: string,
+    @Body(new ZodValidationPipe(createAppBasicAuthSchema)) body: CreateAppBasicAuthRequest,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.apps.createBasicAuth(user, slug, body);
+  }
+
+  @Patch('apps/:slug/basic-auth/:id')
+  updateBasicAuth(
+    @Param('slug') slug: string,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(updateAppBasicAuthSchema)) body: UpdateAppBasicAuthRequest,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.apps.updateBasicAuth(user, slug, id, body);
+  }
+
+  @Delete('apps/:slug/basic-auth/:id')
+  deleteBasicAuth(@Param('slug') slug: string, @Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.apps.deleteBasicAuth(user, slug, id);
+  }
+
+  @Delete('apps/:slug/basic-auth')
+  clearBasicAuth(@Param('slug') slug: string, @CurrentUser() user: AuthUser) {
+    return this.apps.clearBasicAuth(user, slug);
   }
 }

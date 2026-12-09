@@ -321,6 +321,61 @@ export const appEnvChangeSchema = z.object({
 });
 export type AppEnvChange = z.infer<typeof appEnvChangeSchema>;
 
+// ---------- 应用 Basic Auth（Dokploy security） ----------
+
+/** Basic Auth 用户名：不能含冒号（HTTP Basic Auth 与 Traefik users 均以 username:password 分隔）、空白或控制字符 */
+export const basicAuthUsernameSchema = z
+  .string()
+  .trim()
+  .min(1, '用户名不能为空')
+  .max(100, '用户名最多 100 个字符')
+  .refine((v) => !/[:\s\x00-\x1f\x7f]/.test(v), '用户名不能包含冒号、空白或控制字符');
+
+/** Basic Auth 密码：仅写入不回显 */
+export const basicAuthPasswordSchema = z
+  .string()
+  .min(1, '密码不能为空')
+  .max(200, '密码最多 200 个字符')
+  .refine((v) => !/[\r\n\x00]/.test(v), '密码不能包含换行符或空字符');
+
+export const appBasicAuthItemSchema = z.object({
+  id: z.string(),
+  username: z.string(),
+  createdAt: z.string(),
+});
+export type AppBasicAuthItem = z.infer<typeof appBasicAuthItemSchema>;
+
+export const appBasicAuthListSchema = z.object({
+  appSlug: z.string(),
+  enabled: z.boolean(),
+  items: z.array(appBasicAuthItemSchema),
+});
+export type AppBasicAuthList = z.infer<typeof appBasicAuthListSchema>;
+
+export const createAppBasicAuthSchema = z.object({
+  username: basicAuthUsernameSchema,
+  password: basicAuthPasswordSchema,
+});
+export type CreateAppBasicAuthRequest = z.infer<typeof createAppBasicAuthSchema>;
+
+export const updateAppBasicAuthSchema = z.object({
+  username: basicAuthUsernameSchema.optional(),
+  password: basicAuthPasswordSchema,
+});
+export type UpdateAppBasicAuthRequest = z.infer<typeof updateAppBasicAuthSchema>;
+
+export const deleteAppBasicAuthResultSchema = z.object({
+  ok: z.boolean(),
+  remaining: z.number().int().nonnegative(),
+});
+export type DeleteAppBasicAuthResult = z.infer<typeof deleteAppBasicAuthResultSchema>;
+
+export const clearAppBasicAuthResultSchema = z.object({
+  ok: z.boolean(),
+  removed: z.number().int().nonnegative(),
+});
+export type ClearAppBasicAuthResult = z.infer<typeof clearAppBasicAuthResultSchema>;
+
 // ---------- 部署 ----------
 
 /**

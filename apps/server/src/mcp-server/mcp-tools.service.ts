@@ -5,7 +5,9 @@ import { isOssTool } from '@eat/shared';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   buildEatTools,
+  basicAuthUsernameSchema,
   createAccessRequestSchema,
+  createAppBasicAuthSchema,
   createAppSchema,
   createDbAssignmentSchema,
   createHelpRequestSchema,
@@ -235,6 +237,19 @@ export class McpToolsService {
       case 'set_app_env': {
         const { slug, rest } = takeApp(args);
         return this.apps.setEnv(user, slug, parse(updateAppEnvSchema, rest));
+      }
+      case 'list_app_basic_auth': {
+        const { app } = parse(appArg, args);
+        return this.apps.listBasicAuth(user, app);
+      }
+      case 'set_app_basic_auth': {
+        const { slug, rest } = takeApp(args);
+        return this.apps.upsertBasicAuth(user, slug, parse(createAppBasicAuthSchema, rest));
+      }
+      case 'delete_app_basic_auth': {
+        const { slug, rest } = takeApp(args);
+        const { username } = parse(z.object({ username: basicAuthUsernameSchema }), rest);
+        return this.apps.deleteBasicAuthByUsername(user, slug, username);
       }
 
       // ---------- 部署与日志 ----------

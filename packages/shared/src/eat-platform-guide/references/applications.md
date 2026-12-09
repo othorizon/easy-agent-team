@@ -10,6 +10,8 @@
 
 **应用 env**：`eat app env pull <slug>` / `eat app env push <slug> --file .env`（MCP: `get_app_env` / `set_app_env`）读写应用的运行时 env；加 `--build`（MCP: `target=build`）是构建时变量（Dockerfile 里以 ARG 取用）。**推送是整体覆盖不是合并**：先 pull 再改再 push，否则没带上的变量会被删掉。pull 遇到不是 eat 写的同名文件时会中止，按提示用 `--out` / `--print`，别无脑 `--force`；按需读取的配置与权限申请见[环境变量流程](environment.md)。值可能是密钥，只用于当前任务、不写进代码或对话。
 
+**Basic Auth 访问认证**：为应用配置简单的 HTTP Basic Auth 用户名密码保护，由部署后台通过反向代理立即生效、无需重新部署。`eat app basic-auth list <slug>`（MCP: `list_app_basic_auth`）查看已开启状态与用户名（不回显密码，成员可读）；`eat app basic-auth set <slug> <username> --password <密码>`（或 `--password-file <文件|->`；MCP: `set_app_basic_auth`）新增或更新密码；`eat app basic-auth remove <slug> <username>`（MCP: `delete_app_basic_auth`）删除指定用户；`eat app basic-auth clear <slug> --yes` 清空全部凭证并关闭认证。仅应用 Owner 或管理员可修改。
+
 **部署**：`eat deploy [slug]`（MCP: `trigger_deploy`）。构建源是应用绑定的 Git 仓库与分支，不是你本地的工作区——**要部署的改动先提交并推送**，否则部署出去的还是旧代码。应用运行要用的密钥放进应用 env（`eat app env push`），不要写进代码或提交进仓库。
 
 部署完是否成功、失败在哪，按这个顺序查，不要让用户自己去翻部署后台：

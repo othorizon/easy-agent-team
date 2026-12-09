@@ -14,6 +14,9 @@
  *   POST {apiUrl}/application.delete   { applicationId }
  *   POST {apiUrl}/domain.create        { host, port, https, certificateType, applicationId, domainType }（决策 32）
  *   POST {apiUrl}/domain.update        { domainId, host, port, ... }（host 必带）
+ *   POST {apiUrl}/security.create      { applicationId, username, password } → 新增 HTTP Basic Auth
+ *   POST {apiUrl}/security.update      { securityId, username, password } → 更新 HTTP Basic Auth
+ *   POST {apiUrl}/security.delete      { securityId } → 删除 HTTP Basic Auth
  *   GET  {apiUrl}/deployment.allByType?id=...&type=application  → 构建记录列表（每应用最多 10 条，见下）
  *   GET  {apiUrl}/deployment.queueList → 部署队列里的任务（构建记录还没建出来时的唯一去处，决策 30）
  *   GET  {apiUrl}/deployment.readLogs?deploymentId=...&tail=N   → 构建日志正文（决策 28）
@@ -70,6 +73,13 @@ export interface DokployQueueJob {
   timestamp: number;
 }
 
+/** Dokploy 上的一条 HTTP Basic Auth 规则（来自 application.one 的 security 数组；密码不透出） */
+export interface DokploySecurityItem {
+  securityId: string;
+  username: string;
+  createdAt: string;
+}
+
 /** application.one 里用得上的字段（真实响应有一百多个字段，这里只取平台要的） */
 export interface DokployApplicationDetail {
   applicationId: string;
@@ -88,6 +98,8 @@ export interface DokployApplicationDetail {
   customGitBranch: string;
   serverId: string | null;
   environmentId: string;
+  /** 应用绑定的 HTTP Basic Auth 规则列表（仅保留非敏感元信息） */
+  security: DokploySecurityItem[];
 }
 
 /** 自定义 Git 源（决策 31：平台自建的应用一律走这条，不走 GitHub/GitLab 等托管商集成） */
@@ -519,12 +531,52 @@ export class DokployClient {
       customGitBranch: str(raw.customGitBranch),
       serverId: str(raw.serverId) || null,
       environmentId: str(raw.environmentId),
+      security: parseSecurityList(raw.security),
     };
   }
 
   /** 写 env / buildArgs / buildSecrets：Dokploy 这个端点是整体覆盖，四个字段都得带上 */
   async saveEnvironment(input: DokployEnvironmentInput): Promise<void> {
     await this.postJson(`${this.base}/application.saveEnvironment`, input, '在部署后台写入环境变量失败');
+  }
+
+  // ---------- HTTP Basic Auth（Dokploy security） ----------
+
+  /** 新增一条 Basic Auth 凭证（Dokploy 侧立即更新 Traefik 中间件，无需重新部署） */
+  async createSecurity(input: {
+    applicationId: string;
+    username: string;
+    password: string;
+  }): Promise<{ securityId: string | null }> {
+    const res = await fetch(`${this.base}/security.create`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (res.status === 404) throw new Error('在部署后台添加 Basic Auth 失败：部署后台版本过旧，不支持该操作');
+    if (!res.ok) {
+      throw new Error(`在部署后台添加 Basic Auth 失败（HTTP ${res.status}）: ${(await res.text()).slice(0, 300)}`);
+    }
+    const text = await res.text();
+    if (!text) return { securityId: null };
+    try {
+      const parsed = JSON.parse(text) as Record<string, unknown> | null;
+      const securityId = parsed && typeof parsed === 'object' ? str(parsed.securityId) : '';
+      return { securityId: securityId || null };
+    } catch {
+      return { securityId: null };
+    }
+  }
+
+  /** 更新一条 Basic Auth 凭证（用户名与密码整组提交，Dokploy 侧立即生效） */
+  async updateSecurity(input: { securityId: string; username: string; password: string }): Promise<void> {
+    await this.postAction('security.update', input, '在部署后台更新 Basic Auth 失败');
+  }
+
+  /** 删除一条 Basic Auth 凭证（Dokploy 侧立即更新 Traefik 中间件） */
+  async deleteSecurity(securityId: string): Promise<void> {
+    await this.postAction('security.delete', { securityId }, '在部署后台删除 Basic Auth 失败');
   }
 
   /** 删除 application。Dokploy 上已经没有这个应用（404）视为删成功，别让平台侧的记录因此删不掉 */
@@ -649,3 +701,15 @@ export class DokployClient {
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+function parseSecurityList(raw: unknown): DokploySecurityItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DokploySecurityItem[] = [];
+  for (const item of raw as Array<Record<string, unknown>>) {
+    const securityId = str(item?.securityId);
+    const username = str(item?.username);
+    if (!securityId || !username) continue;
+    out.push({ securityId, username, createdAt: str(item?.createdAt) });
+  }
+  return out;
+}

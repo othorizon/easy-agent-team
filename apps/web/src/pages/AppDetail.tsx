@@ -1,9 +1,26 @@
 import { ResourceRequests } from '../components/resource-requests';
-import type { AppEnv, AppEnvChange, AppEnvTarget, AppInfo, BuildLogsResult, DeploymentInfo, RunLogsResult, StopDeployResult, UpdateAppRequest } from '@eat/shared';
-import { APP_BUILD_TYPE_LABEL, APP_ENV_TARGET_LABEL, githubRepoWebUrl } from '@eat/shared';
+import type {
+  AppBasicAuthItem,
+  AppBasicAuthList,
+  AppEnv,
+  AppEnvChange,
+  AppEnvTarget,
+  AppInfo,
+  BuildLogsResult,
+  ClearAppBasicAuthResult,
+  CreateAppBasicAuthRequest,
+  DeleteAppBasicAuthResult,
+  DeploymentInfo,
+  RunLogsResult,
+  StopDeployResult,
+  UpdateAppRequest,
+} from '@eat/shared';
+import { APP_BUILD_TYPE_LABEL, APP_ENV_TARGET_LABEL, createAppBasicAuthSchema, githubRepoWebUrl } from '@eat/shared';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, CircleStop, ExternalLink, GitBranch, Pencil, Plus, RefreshCw, Rocket, Search, ShieldCheck, ShieldOff, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, Check, CircleStop, ExternalLink, Eye, EyeOff, GitBranch, KeyRound, Pencil, Plus, RefreshCw, Rocket, Search, ShieldOff, Trash2, Users } from 'lucide-react';
 import { useState } from 'react';
+import { useForm } from 'react-hook-form';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { api, ApiError, getStoredUser } from '../api';
@@ -11,6 +28,7 @@ import { InlineCode } from '../components/code';
 import { Confirm } from '../components/confirm';
 import { DataTable, type DataTableColumn } from '../components/data-table';
 import { Empty } from '../components/empty';
+import { Field } from '../components/form';
 import { GithubAppSummary, useGithubApp } from '../components/github';
 import { ApplicationMemberAdd, ApplicationMemberGithub, GithubRepositoryMembers, observedMember, useRepositoryCollaborators } from '../components/github-repository-members';
 import { PageHeader } from '../components/page-header';
@@ -80,7 +98,7 @@ export function AppDetailPage() {
 function AppDetail({ slug }: { slug: string }) {
   const cache = useQueryClient(), navigate = useNavigate(), location = useLocation();
   const [params, setParams] = useSearchParams();
-  const tab = ['members', 'env', 'deployments'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'overview';
+  const tab = ['members', 'env', 'basic-auth', 'deployments'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'overview';
   const setTab = (value: string) => setParams(prev => {
     const next = new URLSearchParams(prev);
     if (value === 'overview') next.delete('tab'); else next.set('tab', value);
@@ -143,6 +161,7 @@ function AppDetail({ slug }: { slug: string }) {
         <TabsTrigger value="overview" className="flex-1 sm:flex-none">概览</TabsTrigger>
         <TabsTrigger value="members" className="flex-1 sm:flex-none">成员</TabsTrigger>
         <TabsTrigger value="env" className="flex-1 sm:flex-none">环境变量</TabsTrigger>
+        <TabsTrigger value="basic-auth" className="flex-1 sm:flex-none">Basic Auth</TabsTrigger>
         <TabsTrigger value="deployments" className="flex-1 sm:flex-none">部署记录</TabsTrigger>
       </TabsList>
       <TabsContent value="overview" className="mt-5 space-y-5">
@@ -162,6 +181,7 @@ function AppDetail({ slug }: { slug: string }) {
       </TabsContent>
       <TabsContent value="members" className="mt-5"><AppMembers app={app} canManage={canManage} onChanged={invalidate} /></TabsContent>
       <TabsContent value="env" className="mt-5">{app.isMember ? <EnvPanel app={app} /> : <Card><CardContent><Empty text="仅应用成员可查看与修改环境变量" /></CardContent></Card>}</TabsContent>
+      <TabsContent value="basic-auth" className="mt-5">{app.isMember ? <BasicAuthPanel app={app} canManage={canManage} /> : <Card><CardContent><Empty text="仅应用成员可查看 Basic Auth 配置" /></CardContent></Card>}</TabsContent>
       <TabsContent value="deployments" className="mt-5"><Card><CardContent><Deployments app={app} /></CardContent></Card></TabsContent>
     </Tabs>
     {editing && canManage && <EditAppDialog app={app} pending={update.isPending} onClose={() => !update.isPending && setEditing(false)} onSubmit={body => update.mutate(body)} />}
@@ -321,6 +341,260 @@ function EnvEditor({ app, initialTarget, onClose }: { app: AppInfo; initialTarge
       </div>
     </DialogContent>
   </Dialog>;
+}
+
+/** 应用 HTTP Basic Auth（对接 Dokploy security）：列表成员可读，增删改仅 Owner/管理员；密码仅写入不回显 */
+function BasicAuthPanel({ app, canManage }: { app: AppInfo; canManage: boolean }) {
+  const cache = useQueryClient();
+  const [modal, setModal] = useState<{ mode: 'create' } | { mode: 'edit'; item: AppBasicAuthItem } | null>(null);
+  const query = useQuery({
+    queryKey: ['app-basic-auth', app.slug],
+    queryFn: () => api<AppBasicAuthList>('GET', `/api/apps/${app.slug}/basic-auth`),
+    retry: false,
+  });
+  const invalidate = () => void cache.invalidateQueries({ queryKey: ['app-basic-auth', app.slug] });
+
+  const remove = useMutation({
+    mutationFn: (id: string) => api<DeleteAppBasicAuthResult>('DELETE', `/api/apps/${app.slug}/basic-auth/${encodeURIComponent(id)}`),
+    onSuccess: (r) => {
+      toast.success(r.remaining === 0 ? '凭证已删除，Basic Auth 已关闭' : '凭证已删除');
+      invalidate();
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : '删除失败'),
+  });
+
+  const clear = useMutation({
+    mutationFn: () => api<ClearAppBasicAuthResult>('DELETE', `/api/apps/${app.slug}/basic-auth`),
+    onSuccess: (r) => {
+      toast.success(`已清空全部 ${r.removed} 组凭证，Basic Auth 已关闭`);
+      invalidate();
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : '清空失败'),
+  });
+
+  const items = query.data?.items ?? [];
+  const enabled = query.data?.enabled ?? false;
+
+  return (
+    <div className="space-y-5">
+      <Card>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <CardTitle>Basic Auth 访问认证</CardTitle>
+              {query.data && (
+                enabled
+                  ? <Badge variant="success">已开启 · {items.length} 组</Badge>
+                  : <Badge variant="outline">未开启</Badge>
+              )}
+            </div>
+            <p className="mt-2 text-sm text-muted-foreground">
+              复用部署后台的 HTTP Basic Auth 能力保护应用访问，支持多组用户名密码；修改后立即生效，无需重新部署。密码仅写入不回显。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => void query.refetch()} disabled={query.isFetching}>
+              <RefreshCw className={query.isFetching ? 'animate-spin' : ''} />
+              刷新
+            </Button>
+            {canManage && items.length > 0 && (
+              <Confirm
+                title={`清空 ${app.slug} 的全部 Basic Auth 凭证？`}
+                description={`将删除全部 ${items.length} 组凭证并关闭 Basic Auth，应用将恢复公开可访问。`}
+                confirmText="全部清空"
+                onConfirm={() => clear.mutate()}
+              >
+                <Button variant="outline-destructive" size="sm" disabled={clear.isPending}>
+                  <Trash2 />
+                  全部清空
+                </Button>
+              </Confirm>
+            )}
+            {canManage && (
+              <Button size="sm" onClick={() => setModal({ mode: 'create' })}>
+                <Plus />
+                添加凭证
+              </Button>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {!canManage && (
+            <p className="text-xs text-muted-foreground">仅应用所有者或管理员可添加、修改或删除 Basic Auth 凭证。</p>
+          )}
+          {query.isLoading ? (
+            <TableSkeleton rows={2} />
+          ) : query.isError ? (
+            <Empty
+              text={query.error instanceof ApiError ? query.error.message : 'Basic Auth 配置加载失败'}
+              action={<Button variant="outline" onClick={() => void query.refetch()}>重试</Button>}
+            />
+          ) : items.length === 0 ? (
+            <Empty
+              text="尚未配置 Basic Auth，应用当前无需用户名密码即可访问。"
+              className="py-6"
+              action={canManage ? <Button variant="outline" onClick={() => setModal({ mode: 'create' })}><Plus />添加第一组凭证</Button> : undefined}
+            />
+          ) : (
+            <div className="divide-y rounded-lg border">
+              {items.map((item) => (
+                <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                      <KeyRound className="size-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="break-all font-mono text-sm font-medium">{item.username}</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        密码已隐藏{item.createdAt ? ` · 创建于 ${formatDateTime(item.createdAt)}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  {canManage && (
+                    <div className="flex items-center gap-2">
+                      <Button variant="outline" size="sm" onClick={() => setModal({ mode: 'edit', item })}>
+                        <Pencil />
+                        修改
+                      </Button>
+                      <Confirm
+                        title={`删除凭证 ${item.username}？`}
+                        description={
+                          items.length === 1
+                            ? '这是最后一组凭证，删除后 Basic Auth 将关闭，应用将恢复公开可访问。'
+                            : `删除后用户将无法再使用 ${item.username} 访问该应用。`
+                        }
+                        confirmText="删除"
+                        onConfirm={() => remove.mutate(item.id)}
+                      >
+                        <Button variant="ghost" size="sm" disabled={remove.isPending} aria-label={`删除 ${item.username}`}>
+                          删除
+                        </Button>
+                      </Confirm>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="text-xs text-muted-foreground">
+            CLI 配置：<InlineCode>{`eat app basic-auth list ${app.slug}`}</InlineCode> · <InlineCode>{`eat app basic-auth set ${app.slug} <用户名> --password <密码>`}</InlineCode>
+          </p>
+        </CardContent>
+      </Card>
+      {modal && (
+        <BasicAuthDialog
+          slug={app.slug}
+          item={modal.mode === 'edit' ? modal.item : undefined}
+          onClose={() => setModal(null)}
+          onSaved={() => {
+            setModal(null);
+            invalidate();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function BasicAuthDialog({
+  slug,
+  item,
+  onClose,
+  onSaved,
+}: {
+  slug: string;
+  item?: AppBasicAuthItem;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const isEdit = !!item;
+  const [showPassword, setShowPassword] = useState(false);
+  const form = useForm<CreateAppBasicAuthRequest>({
+    resolver: zodResolver(createAppBasicAuthSchema),
+    defaultValues: { username: item?.username ?? '', password: '' },
+  });
+  const save = useMutation({
+    mutationFn: (body: CreateAppBasicAuthRequest) =>
+      isEdit
+        ? api<AppBasicAuthItem>('PATCH', `/api/apps/${slug}/basic-auth/${encodeURIComponent(item.id)}`, body)
+        : api<AppBasicAuthItem>('POST', `/api/apps/${slug}/basic-auth`, body),
+    onSuccess: () => {
+      toast.success(isEdit ? 'Basic Auth 凭证已更新（立即生效）' : 'Basic Auth 凭证已添加（立即生效）');
+      onSaved();
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : '保存失败'),
+  });
+
+  const { register, handleSubmit, formState: { errors } } = form;
+  return (
+    <Dialog open onOpenChange={(open) => !open && !save.isPending && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{isEdit ? `修改 Basic Auth 凭证` : `添加 Basic Auth 凭证`}</DialogTitle>
+          <DialogDescription>
+            {isEdit
+              ? '可修改用户名或重置密码；旧密码不会回显，保存时需输入新密码。'
+              : `为应用 ${slug} 添加一组 HTTP Basic Auth 用户名密码，保存后立即生效。`}
+          </DialogDescription>
+        </DialogHeader>
+        <form className="flex flex-col gap-4" onSubmit={handleSubmit((v) => save.mutate(v))}>
+          <Field
+            label="用户名"
+            htmlFor="basic-auth-username"
+            required
+            error={errors.username?.message}
+            hint="不能包含冒号、空白或控制字符"
+          >
+            <Input
+              id="basic-auth-username"
+              className="font-mono"
+              autoComplete="off"
+              placeholder="admin"
+              disabled={save.isPending}
+              {...register('username')}
+            />
+          </Field>
+          <Field
+            label={isEdit ? '新密码' : '密码'}
+            htmlFor="basic-auth-password"
+            required
+            error={errors.password?.message}
+            hint="保存后仅写入部署后台，平台不回显明文"
+          >
+            <div className="relative">
+              <Input
+                id="basic-auth-password"
+                type={showPassword ? 'text' : 'password'}
+                className="pr-10 font-mono"
+                autoComplete="new-password"
+                placeholder={isEdit ? '输入新密码' : '输入密码'}
+                disabled={save.isPending}
+                {...register('password')}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="absolute top-1/2 right-1 h-7 w-7 -translate-y-1/2 p-0 text-muted-foreground"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? '隐藏密码' : '显示密码'}
+              >
+                {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              </Button>
+            </div>
+          </Field>
+          <div className="flex justify-end gap-2 border-t pt-4">
+            <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
+              取消
+            </Button>
+            <Button type="submit" loading={save.isPending}>
+              {isEdit ? '保存修改' : '添加'}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 type LogKind = 'build' | 'run';

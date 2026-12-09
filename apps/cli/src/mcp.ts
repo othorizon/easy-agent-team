@@ -8,7 +8,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { buildEatTools, CLI_VERSION, matchDbAssignments, resolveDbInstance, STATIC_CONTAINER_PORT } from '@eat/shared';
-import type { AppInfo, DbAssignmentInfo, DbInstanceInfo } from '@eat/shared';
+import type { AppBasicAuthItem, AppBasicAuthList, AppInfo, DbAssignmentInfo, DbInstanceInfo, DeleteAppBasicAuthResult } from '@eat/shared';
 import { Api, ApiError, setClientTag } from './client.js';
 import { isFolioTool, folioToolRequest } from '@eat/shared';
 import { takeUpdateNoticeForMcp } from './update.js';
@@ -240,6 +240,40 @@ export async function startMcpServer(): Promise<void> {
           return jsonResult(
             await api.request('PUT', `/api/apps/${args.app as string}/env`, { target: args.target, content: args.content }),
           );
+        }
+        case 'list_app_basic_auth': {
+          return jsonResult(await api.request<AppBasicAuthList>('GET', `/api/apps/${encodeURIComponent(String(args.app))}/basic-auth`));
+        }
+        case 'set_app_basic_auth': {
+          const slug = encodeURIComponent(String(args.app));
+          const username = String(args.username ?? '').trim();
+          const password = String(args.password ?? '');
+          const list = await api.request<AppBasicAuthList>('GET', `/api/apps/${slug}/basic-auth`);
+          const existing = list.items.find((i) => i.username === username);
+          if (existing) {
+            const updated = await api.request<AppBasicAuthItem>(
+              'PATCH',
+              `/api/apps/${slug}/basic-auth/${encodeURIComponent(existing.id)}`,
+              { username, password },
+            );
+            return jsonResult({ ...updated, created: false });
+          }
+          const created = await api.request<AppBasicAuthItem>('POST', `/api/apps/${slug}/basic-auth`, { username, password });
+          return jsonResult({ ...created, created: true });
+        }
+        case 'delete_app_basic_auth': {
+          const slug = encodeURIComponent(String(args.app));
+          const username = String(args.username ?? '').trim();
+          const list = await api.request<AppBasicAuthList>('GET', `/api/apps/${slug}/basic-auth`);
+          const existing = list.items.find((i) => i.username === username);
+          if (!existing) {
+            return errorResult(new Error(`Basic Auth 用户名 ${username} 不存在`));
+          }
+          const res = await api.request<DeleteAppBasicAuthResult>(
+            'DELETE',
+            `/api/apps/${slug}/basic-auth/${encodeURIComponent(existing.id)}`,
+          );
+          return jsonResult({ ...res, username });
         }
         case 'trigger_deploy': {
           return jsonResult(await api.request('POST', `/api/apps/${args.app as string}/deploy`, { source: 'cli' }));

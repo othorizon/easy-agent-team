@@ -86,6 +86,9 @@ let mockAppName = 'crm-tool-app-7f3a';
 /** 应用上的 env / buildArgs（application.one 回、saveEnvironment 写） */
 let mockEnv = 'PORT=3000\nDATABASE_URL=postgres://x\n';
 let mockBuildArgs = 'NODE_VERSION=20\n';
+/** 应用上的 Basic Auth 凭证（按 Dokploy applicationId 分组；application.one 回、security.* 写） */
+const mockSecurity: Record<string, Array<{ securityId: string; username: string; password: string; createdAt: string }>> = {};
+let securitySeq = 0;
 let mockContainers: Array<Record<string, unknown>> = [];
 let mockContainerLog = '';
 /** 记录 Dokploy 收到的日志读取参数，用来断言 tail / 指定 id 有没有透传下去 */
@@ -206,6 +209,40 @@ beforeAll(async () => {
             mockQueue = mockQueue.filter((j) => (j.data as Record<string, unknown>)?.applicationId !== body.applicationId);
             onCleanQueues();
             return res.writeHead(200).end();
+          case '/api/security.create': {
+            dokCalls.push({ op: 'securityCreate', body });
+            const appId = String(body.applicationId ?? '');
+            securitySeq += 1;
+            const list = (mockSecurity[appId] ??= []);
+            list.push({
+              securityId: `sec-${securitySeq}`,
+              username: String(body.username ?? ''),
+              password: `$2a$10$mockhash-${String(body.password ?? '')}`,
+              createdAt: `2026-09-02T08:0${securitySeq}:00.000Z`,
+            });
+            // 模拟部分 Dokploy 版本仅返回 true 而非完整对象，验证平台侧回查 application.one 的逻辑
+            return json(200, true);
+          }
+          case '/api/security.update': {
+            dokCalls.push({ op: 'securityUpdate', body });
+            const sid = String(body.securityId ?? '');
+            for (const list of Object.values(mockSecurity)) {
+              const hit = list.find((s) => s.securityId === sid);
+              if (hit) {
+                hit.username = String(body.username ?? hit.username);
+                hit.password = `$2a$10$mockhash-${String(body.password ?? '')}`;
+              }
+            }
+            return json(200, true);
+          }
+          case '/api/security.delete': {
+            dokCalls.push({ op: 'securityDelete', body });
+            const sid = String(body.securityId ?? '');
+            for (const [appId, list] of Object.entries(mockSecurity)) {
+              mockSecurity[appId] = list.filter((s) => s.securityId !== sid);
+            }
+            return json(200, true);
+          }
           default:
             return res.writeHead(404).end();
         }
@@ -221,8 +258,17 @@ beforeAll(async () => {
           { sshKeyId: 'key-2', name: '备用 key' },
           { name: '没有 id 的坏条目' },
         ]);
-      case '/api/application.one':
-        return json(200, { appName: mockAppName, env: mockEnv, buildArgs: mockBuildArgs, buildSecrets: 'S=1', createEnvFile: false });
+      case '/api/application.one': {
+        const appId = url.searchParams.get('applicationId') ?? '';
+        return json(200, {
+          appName: mockAppName,
+          env: mockEnv,
+          buildArgs: mockBuildArgs,
+          buildSecrets: 'S=1',
+          createEnvFile: false,
+          security: mockSecurity[appId] ?? [],
+        });
+      }
       case '/api/deployment.queueList':
         return json(200, mockQueue);
       case '/api/deployment.allByType':
@@ -1274,6 +1320,133 @@ describe('构建日志与运行日志（决策 28）', () => {
     const r = await api('GET', '/api/apps/crm-tool/build-logs?tail=99999', { token: memberToken });
     expect(r.status).toBe(400);
     expect(r.body.error).toBe('VALIDATION_FAILED');
+  });
+});
+
+describe('应用 Basic Auth（Dokploy security）', () => {
+  it('权限边界：非成员不可查/改，普通成员仅可读不可改，Owner 与管理员可完整管理', async () => {
+    expect((await api('GET', '/api/apps/crm-tool/basic-auth')).status).toBe(401);
+    expect((await api('GET', '/api/apps/crm-tool/basic-auth', { token: outsiderToken })).status).toBe(403);
+    expect((await api('POST', '/api/apps/crm-tool/basic-auth', { token: outsiderToken, payload: { username: 'u', password: 'p' } })).status).toBe(403);
+    expect((await api('POST', '/api/apps/crm-tool/basic-auth', { token: memberToken, payload: { username: 'u', password: 'p' } })).status).toBe(403);
+    expect((await api('DELETE', '/api/apps/crm-tool/basic-auth', { token: memberToken })).status).toBe(403);
+
+    const initial = await api('GET', '/api/apps/crm-tool/basic-auth', { token: memberToken });
+    expect(initial.status).toBe(200);
+    expect(initial.body).toEqual({ appSlug: 'crm-tool', enabled: false, items: [] });
+  });
+
+  it('参数校验：非法用户名（冒号/空白）与空密码拒绝，不触达 Dokploy', async () => {
+    dokCalls.length = 0;
+    expect((await api('POST', '/api/apps/crm-tool/basic-auth', { token: ownerToken, payload: { username: 'bad:user', password: 'secret' } })).status).toBe(400);
+    expect((await api('POST', '/api/apps/crm-tool/basic-auth', { token: ownerToken, payload: { username: 'bad user', password: 'secret' } })).status).toBe(400);
+    expect((await api('POST', '/api/apps/crm-tool/basic-auth', { token: ownerToken, payload: { username: 'alice', password: '' } })).status).toBe(400);
+    expect((await api('POST', '/api/apps/crm-tool/basic-auth', { token: ownerToken, payload: { username: 'alice', password: 'line1\nline2' } })).status).toBe(400);
+    expect(dokCalls).toHaveLength(0);
+  });
+
+  it('增删改查、重名校验、密码不回显、跨应用 IDOR 防护与一键清空', async () => {
+    dokCalls.length = 0;
+    const c1 = await api('POST', '/api/apps/crm-tool/basic-auth', {
+      token: ownerToken,
+      payload: { username: 'alice', password: 'secret-password-1' },
+    });
+    expect(c1.status).toBe(201);
+    expect(c1.body).toMatchObject({ id: 'sec-1', username: 'alice' });
+    expect(c1.body.password).toBeUndefined();
+    expect(dokCalls).toEqual([{ op: 'securityCreate', body: { applicationId: crmAppId, username: 'alice', password: 'secret-password-1' } }]);
+
+    // 同名冲突 409
+    const dup = await api('POST', '/api/apps/crm-tool/basic-auth', {
+      token: ownerToken,
+      payload: { username: 'alice', password: 'another-password' },
+    });
+    expect(dup.status).toBe(409);
+
+    // 新增第二组
+    const c2 = await api('POST', '/api/apps/crm-tool/basic-auth', {
+      token: adminToken,
+      payload: { username: 'bob', password: 'secret-password-2' },
+    });
+    expect(c2.status).toBe(201);
+    expect(c2.body).toMatchObject({ id: 'sec-2', username: 'bob' });
+
+    // 列表返回两项且不泄露密码
+    const list = await api('GET', '/api/apps/crm-tool/basic-auth', { token: memberToken });
+    expect(list.status).toBe(200);
+    expect(list.body.enabled).toBe(true);
+    expect(list.body.items).toHaveLength(2);
+    for (const item of list.body.items as Array<Record<string, unknown>>) {
+      expect(item.password).toBeUndefined();
+    }
+
+    // 更新密码与改名
+    dokCalls.length = 0;
+    const upd = await api('PATCH', `/api/apps/crm-tool/basic-auth/${c1.body.id}`, {
+      token: ownerToken,
+      payload: { username: 'alice2', password: 'secret-password-3' },
+    });
+    expect(upd.status).toBe(200);
+    expect(upd.body).toMatchObject({ id: 'sec-1', username: 'alice2' });
+    expect(upd.body.password).toBeUndefined();
+    expect(dokCalls).toEqual([{ op: 'securityUpdate', body: { securityId: 'sec-1', username: 'alice2', password: 'secret-password-3' } }]);
+
+    // 改名撞已有用户名 409
+    const renameDup = await api('PATCH', `/api/apps/crm-tool/basic-auth/${c1.body.id}`, {
+      token: ownerToken,
+      payload: { username: 'bob', password: 'secret-password-4' },
+    });
+    expect(renameDup.status).toBe(409);
+
+    // 跨应用 IDOR 防护：给 docs-site 建一条凭证，crm-tool 的 owner 拿它的 securityId 来改/删必须 404 且不调 Dokploy
+    const other = await api('POST', '/api/apps/docs-site/basic-auth', {
+      token: memberToken,
+      payload: { username: 'docs-user', password: 'docs-password' },
+    });
+    expect(other.status).toBe(201);
+    dokCalls.length = 0;
+    expect(
+      (await api('PATCH', `/api/apps/crm-tool/basic-auth/${other.body.id}`, {
+        token: ownerToken,
+        payload: { username: 'hijack', password: 'x' },
+      })).status,
+    ).toBe(404);
+    expect((await api('DELETE', `/api/apps/crm-tool/basic-auth/${other.body.id}`, { token: ownerToken })).status).toBe(404);
+    expect(dokCalls).toHaveLength(0);
+
+    // 删除单条
+    const delOne = await api('DELETE', `/api/apps/crm-tool/basic-auth/${c1.body.id}`, { token: ownerToken });
+    expect(delOne.status).toBe(200);
+    expect(delOne.body).toEqual({ ok: true, remaining: 1 });
+    expect(dokCalls).toEqual([{ op: 'securityDelete', body: { securityId: 'sec-1' } }]);
+
+    // 一键清空
+    dokCalls.length = 0;
+    const cleared = await api('DELETE', '/api/apps/crm-tool/basic-auth', { token: ownerToken });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body).toEqual({ ok: true, removed: 1 });
+    expect(dokCalls).toEqual([{ op: 'securityDelete', body: { securityId: 'sec-2' } }]);
+
+    const afterClear = await api('GET', '/api/apps/crm-tool/basic-auth', { token: ownerToken });
+    expect(afterClear.body).toEqual({ appSlug: 'crm-tool', enabled: false, items: [] });
+
+    // 审计日志存在且绝不落明文密码
+    const audit = await api('GET', '/api/audit?action=app.basic_auth_created', { token: adminToken });
+    expect(audit.status).toBe(200);
+    expect(JSON.stringify(audit.body)).not.toContain('secret-password');
+    expect(JSON.stringify(audit.body)).not.toContain('docs-password');
+  });
+
+  it('管理员挂载的既有应用也支持 Basic Auth', async () => {
+    const r = await api('POST', '/api/apps/legacy/basic-auth', {
+      token: adminToken,
+      payload: { username: 'legacy-admin', password: 'legacy-password' },
+    });
+    expect(r.status).toBe(201);
+    expect(r.body.username).toBe('legacy-admin');
+    const list = await api('GET', '/api/apps/legacy/basic-auth', { token: adminToken });
+    expect(list.body.enabled).toBe(true);
+    expect(list.body.items.map((i: { username: string }) => i.username)).toEqual(['legacy-admin']);
   });
 });
 

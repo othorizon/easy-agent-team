@@ -1,23 +1,30 @@
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import type { Command } from 'commander';
 import {
   APP_BUILD_TYPE_LABEL,
   APP_ENV_TARGET_LABEL,
   LOG_TAIL_DEFAULT,
   STATIC_CONTAINER_PORT,
   appBuildTypeSchema,
+  basicAuthPasswordSchema,
+  basicAuthUsernameSchema,
   formatDateTime,
   parseDotenv,
 } from '@eat/shared';
 import type {
+  AppBasicAuthItem,
+  AppBasicAuthList,
   AppBuildType,
   AppEnv,
   AppEnvChange,
   AppEnvTarget,
   AppInfo,
   BuildLogsResult,
+  ClearAppBasicAuthResult,
   CreateAppRequest,
+  DeleteAppBasicAuthResult,
   DeploymentInfo,
   RunLogsResult,
   StopDeployResult,
@@ -462,4 +469,128 @@ export async function runLogs(slug: string, opts: { tail?: string; container?: s
   console.log(`--- 运行日志（最后 ${tail} 行）---`);
   console.log(res.logs.trimEnd() || '(日志为空)');
   if (res.containers.length > 1) console.log(`\n其它副本: eat app run-logs ${slug} --list`);
+}
+
+// ---------- 应用 Basic Auth（Dokploy security） ----------
+
+function readSecretFile(file: string): string {
+  const raw = file === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(file, 'utf8');
+  return raw.replace(/\r?\n$/, '');
+}
+
+export async function appBasicAuthList(slug: string): Promise<void> {
+  const api = Api.fromSaved();
+  const res = await api.request<AppBasicAuthList>('GET', `/api/apps/${encodeURIComponent(slug)}/basic-auth`);
+  if (!res.enabled || res.items.length === 0) {
+    console.log(`应用 ${slug} 未开启 Basic Auth（eat app basic-auth set ${slug} <username> --password <密码> 添加）`);
+    return;
+  }
+  console.log(`${slug} 的 Basic Auth（已开启，${res.items.length} 组凭证；密码仅写入不回显）：`);
+  const width = Math.max(...res.items.map((i) => i.username.length), 4);
+  for (const item of res.items) {
+    const time = item.createdAt ? `  ${when(item.createdAt)}` : '';
+    console.log(`  ${item.username.padEnd(width)}${time}  (${item.id})`);
+  }
+}
+
+export async function appBasicAuthSet(
+  slug: string,
+  username: string,
+  opts: { password?: string; passwordFile?: string },
+): Promise<void> {
+  const parsedUser = basicAuthUsernameSchema.safeParse(username);
+  if (!parsedUser.success) {
+    throw new Error(parsedUser.error.issues[0]?.message ?? '用户名不合法');
+  }
+  if (opts.password !== undefined && opts.passwordFile !== undefined) {
+    throw new Error('--password 与 --password-file 只能二选一');
+  }
+  if (opts.password === undefined && opts.passwordFile === undefined) {
+    throw new Error('请通过 --password <密码> 或 --password-file <路径|-> 提供密码');
+  }
+  const rawPassword = opts.passwordFile !== undefined ? readSecretFile(opts.passwordFile) : (opts.password as string);
+  const parsedPassword = basicAuthPasswordSchema.safeParse(rawPassword);
+  if (!parsedPassword.success) {
+    throw new Error(parsedPassword.error.issues[0]?.message ?? '密码不合法');
+  }
+
+  const api = Api.fromSaved();
+  const basePath = `/api/apps/${encodeURIComponent(slug)}/basic-auth`;
+  const list = await api.request<AppBasicAuthList>('GET', basePath);
+  const existing = list.items.find((i) => i.username === parsedUser.data);
+  if (existing) {
+    await api.request<AppBasicAuthItem>('PATCH', `${basePath}/${encodeURIComponent(existing.id)}`, {
+      username: parsedUser.data,
+      password: parsedPassword.data,
+    });
+    console.log(`已更新应用 ${slug} 的 Basic Auth 凭证: ${parsedUser.data}（立即生效，无需重新部署）`);
+  } else {
+    await api.request<AppBasicAuthItem>('POST', basePath, {
+      username: parsedUser.data,
+      password: parsedPassword.data,
+    });
+    console.log(`已为应用 ${slug} 添加 Basic Auth 凭证: ${parsedUser.data}（立即生效，无需重新部署）`);
+  }
+}
+
+export async function appBasicAuthRemove(slug: string, usernameOrId: string): Promise<void> {
+  const api = Api.fromSaved();
+  const basePath = `/api/apps/${encodeURIComponent(slug)}/basic-auth`;
+  const list = await api.request<AppBasicAuthList>('GET', basePath);
+  const target = list.items.find((i) => i.username === usernameOrId) ?? list.items.find((i) => i.id === usernameOrId);
+  if (!target) {
+    throw new Error(`应用 ${slug} 没有 Basic Auth 凭证 ${usernameOrId}（eat app basic-auth list ${slug} 查看）`);
+  }
+  const res = await api.request<DeleteAppBasicAuthResult>('DELETE', `${basePath}/${encodeURIComponent(target.id)}`);
+  if (res.remaining === 0) {
+    console.log(`已删除应用 ${slug} 的 Basic Auth 凭证 ${target.username}（已无剩余凭证，Basic Auth 已关闭）`);
+  } else {
+    console.log(`已删除应用 ${slug} 的 Basic Auth 凭证 ${target.username}（剩余 ${res.remaining} 组凭证）`);
+  }
+}
+
+export async function appBasicAuthClear(slug: string, opts: { yes?: boolean }): Promise<void> {
+  const api = Api.fromSaved();
+  const basePath = `/api/apps/${encodeURIComponent(slug)}/basic-auth`;
+  const list = await api.request<AppBasicAuthList>('GET', basePath);
+  if (list.items.length === 0) {
+    console.log(`应用 ${slug} 当前未开启 Basic Auth`);
+    return;
+  }
+  if (!opts.yes) {
+    console.error(
+      `将清空应用 ${slug} 的全部 ${list.items.length} 组 Basic Auth 凭证并关闭访问认证（应用将公开可访问）。确认请加 --yes`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const res = await api.request<ClearAppBasicAuthResult>('DELETE', basePath);
+  console.log(`已清空应用 ${slug} 的全部 ${res.removed} 组 Basic Auth 凭证，Basic Auth 已关闭`);
+}
+
+export function registerAppBasicAuthCommands(appCmd: Command): void {
+  const basicAuth = appCmd
+    .command('basic-auth')
+    .description('应用的 HTTP Basic Auth 访问认证（由部署后台直接生效，无需重新部署）');
+  basicAuth
+    .command('list <app>')
+    .alias('ls')
+    .description('查看应用已配置的 Basic Auth 用户名列表（不回显密码）')
+    .action(appBasicAuthList);
+  basicAuth
+    .command('set <app> <username>')
+    .description('新增或更新一组 Basic Auth 用户名密码（同名则更新密码，否则新增）')
+    .option('--password <password>', '密码（会留在 shell 历史里，敏感场景建议用 --password-file）')
+    .option('--password-file <path>', '从文件读密码，- 表示标准输入（去掉结尾换行）')
+    .action(appBasicAuthSet);
+  basicAuth
+    .command('remove <app> <username>')
+    .alias('rm')
+    .description('删除指定用户名的 Basic Auth 凭证（删掉最后一组会自动关闭 Basic Auth）')
+    .action(appBasicAuthRemove);
+  basicAuth
+    .command('clear <app>')
+    .description('清空应用的全部 Basic Auth 凭证并关闭访问认证')
+    .option('--yes', '确认清空')
+    .action(appBasicAuthClear);
 }

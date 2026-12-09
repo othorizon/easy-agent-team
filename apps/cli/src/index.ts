@@ -34,6 +34,7 @@ import {
   appUpdate,
   buildLogs,
   deployRun,
+  registerAppBasicAuthCommands,
   runLogs,
 } from './commands/app.js';
 import { skillExport, skillList, skillPush, skillSubscribe, skillUnsubscribe } from './commands/skill.js';
@@ -275,7 +276,7 @@ program
   .option('--dir <dir>', '--check 的执行目录（默认当前目录）')
   .action(deployRun);
 
-const app = program.command('app').description('应用：创建、配置、env、部署状态、日志');
+const app = program.command('app').description('应用：创建、配置、env、Basic Auth、部署状态、日志');
 app.command('list').description('查看应用清单、自己的成员身份与授权状态').action(appList);
 app.command('show <app>').description('查看应用配置（Git、构建方式、成员、部署授权）').action(appShow);
 app
@@ -356,6 +357,8 @@ appEnv
   .option('--build', '推送到构建时 env（Dockerfile 里以 ARG 取用）')
   .option('--file <file>', '要推送的 dotenv 文件')
   .action(appEnvPush);
+
+registerAppBasicAuthCommands(app);
 
 program
   .command('self-update')

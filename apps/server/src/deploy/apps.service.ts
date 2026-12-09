@@ -11,11 +11,17 @@ import {
 } from '@nestjs/common';
 import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
 import type {
+  AppBasicAuthItem,
+  AppBasicAuthList,
   AppEnv,
   AppEnvChange,
   AppInfo,
+  ClearAppBasicAuthResult,
+  CreateAppBasicAuthRequest,
   CreateAppRequest,
+  DeleteAppBasicAuthResult,
   MountAppRequest,
+  UpdateAppBasicAuthRequest,
   UpdateAppEnvRequest,
   UpdateAppRequest,
 } from '@eat/shared';
@@ -33,7 +39,7 @@ import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.decorators';
 import { DB, type Db } from '../db/db.module';
 import { appMembers, apps, deployments, users } from '../db/schema';
-import type { DokployClient } from './dokploy.client';
+import type { DokployClient, DokploySecurityItem } from './dokploy.client';
 import { DokploySettingsService } from './dokploy-settings.service';
 
 export type AppRow = typeof apps.$inferSelect;
@@ -583,5 +589,202 @@ export class AppsService {
       meta: { slug, target: dto.target, added: diff.added.length, removed: diff.removed.length, changed: diff.changed.length },
     });
     return { appSlug: slug, target: dto.target, ...diff };
+  }
+
+  // ---------- 应用 Basic Auth（Dokploy security） ----------
+
+  private toBasicAuthItem(item: DokploySecurityItem): AppBasicAuthItem {
+    return { id: item.securityId, username: item.username, createdAt: item.createdAt };
+  }
+
+  /** 查看应用已配置的 Basic Auth 列表（仅返回非敏感元信息，不回显密码；成员可读） */
+  async listBasicAuth(user: AuthUser, slug: string): Promise<AppBasicAuthList> {
+    const app = await this.getApp(slug);
+    await this.assertMember(app, user, '查看应用 Basic Auth');
+    const client = await this.dokploy.client();
+    const detail = await this.dokploy.callDokploy(
+      () => client.getApplication(app.dokployApplicationId),
+      '读取部署后台应用详情失败',
+    );
+    const items = detail.security.map((s) => this.toBasicAuthItem(s));
+    return { appSlug: slug, enabled: items.length > 0, items };
+  }
+
+  /** 新增一组 Basic Auth 凭证（仅 Owner 或管理员；用户名在应用内唯一，密码仅写入不回显也不进审计） */
+  async createBasicAuth(user: AuthUser, slug: string, dto: CreateAppBasicAuthRequest): Promise<AppBasicAuthItem> {
+    const app = await this.getApp(slug);
+    this.assertCanManage(app, user, '配置应用 Basic Auth');
+    const client = await this.dokploy.client();
+    const before = await this.dokploy.callDokploy(
+      () => client.getApplication(app.dokployApplicationId),
+      '读取部署后台应用详情失败',
+    );
+    if (before.security.some((s) => s.username === dto.username)) {
+      throw new ConflictException({
+        error: 'CONFLICT',
+        message: `Basic Auth 用户名 ${dto.username} 已存在，如需改密请更新该条目`,
+      });
+    }
+    const created = await this.dokploy.callDokploy(
+      () =>
+        client.createSecurity({
+          applicationId: app.dokployApplicationId,
+          username: dto.username,
+          password: dto.password,
+        }),
+      '在部署后台添加 Basic Auth 失败',
+    );
+    // Dokploy 部分版本 security.create 不回完整对象，再查一次 application.one 拿到真实 id 与创建时间
+    const after = await this.dokploy.callDokploy(
+      () => client.getApplication(app.dokployApplicationId),
+      '读取部署后台应用详情失败',
+    );
+    const beforeIds = new Set(before.security.map((s) => s.securityId));
+    const matched =
+      (created.securityId ? after.security.find((s) => s.securityId === created.securityId) : undefined) ??
+      after.security.find((s) => !beforeIds.has(s.securityId) && s.username === dto.username) ??
+      after.security.find((s) => s.username === dto.username);
+    const item: AppBasicAuthItem = matched
+      ? this.toBasicAuthItem(matched)
+      : { id: created.securityId ?? '', username: dto.username, createdAt: new Date().toISOString() };
+    await this.audit.record({
+      actorId: user.id,
+      actorTokenId: user.tokenId,
+      action: 'app.basic_auth_created',
+      targetType: 'app',
+      targetId: app.id,
+      meta: { slug, username: item.username, securityId: item.id },
+    });
+    return item;
+  }
+
+  /** 更新一组 Basic Auth 凭证（先校验 id 属于当前应用，防止跨应用篡改） */
+  async updateBasicAuth(
+    user: AuthUser,
+    slug: string,
+    id: string,
+    dto: UpdateAppBasicAuthRequest,
+  ): Promise<AppBasicAuthItem> {
+    const app = await this.getApp(slug);
+    this.assertCanManage(app, user, '配置应用 Basic Auth');
+    const client = await this.dokploy.client();
+    const detail = await this.dokploy.callDokploy(
+      () => client.getApplication(app.dokployApplicationId),
+      '读取部署后台应用详情失败',
+    );
+    const existing = detail.security.find((s) => s.securityId === id);
+    if (!existing) {
+      throw new NotFoundException({ error: 'NOT_FOUND', message: 'Basic Auth 凭证不存在' });
+    }
+    const nextUsername = dto.username ?? existing.username;
+    if (nextUsername !== existing.username && detail.security.some((s) => s.securityId !== id && s.username === nextUsername)) {
+      throw new ConflictException({ error: 'CONFLICT', message: `Basic Auth 用户名 ${nextUsername} 已存在` });
+    }
+    await this.dokploy.callDokploy(
+      () => client.updateSecurity({ securityId: id, username: nextUsername, password: dto.password }),
+      '在部署后台更新 Basic Auth 失败',
+    );
+    await this.audit.record({
+      actorId: user.id,
+      actorTokenId: user.tokenId,
+      action: 'app.basic_auth_updated',
+      targetType: 'app',
+      targetId: app.id,
+      meta: {
+        slug,
+        securityId: id,
+        username: nextUsername,
+        ...(nextUsername !== existing.username ? { previousUsername: existing.username } : {}),
+      },
+    });
+    return { id: existing.securityId, username: nextUsername, createdAt: existing.createdAt };
+  }
+
+  /** 删除一组 Basic Auth 凭证（先校验 id 属于当前应用，防止跨应用删除） */
+  async deleteBasicAuth(user: AuthUser, slug: string, id: string): Promise<DeleteAppBasicAuthResult> {
+    const app = await this.getApp(slug);
+    this.assertCanManage(app, user, '配置应用 Basic Auth');
+    const client = await this.dokploy.client();
+    const detail = await this.dokploy.callDokploy(
+      () => client.getApplication(app.dokployApplicationId),
+      '读取部署后台应用详情失败',
+    );
+    const existing = detail.security.find((s) => s.securityId === id);
+    if (!existing) {
+      throw new NotFoundException({ error: 'NOT_FOUND', message: 'Basic Auth 凭证不存在' });
+    }
+    await this.dokploy.callDokploy(() => client.deleteSecurity(id), '在部署后台删除 Basic Auth 失败');
+    await this.audit.record({
+      actorId: user.id,
+      actorTokenId: user.tokenId,
+      action: 'app.basic_auth_deleted',
+      targetType: 'app',
+      targetId: app.id,
+      meta: { slug, securityId: id, username: existing.username },
+    });
+    return { ok: true, remaining: Math.max(0, detail.security.length - 1) };
+  }
+
+  /** 清空应用的全部 Basic Auth 凭证并关闭访问认证 */
+  async clearBasicAuth(user: AuthUser, slug: string): Promise<ClearAppBasicAuthResult> {
+    const app = await this.getApp(slug);
+    this.assertCanManage(app, user, '配置应用 Basic Auth');
+    const client = await this.dokploy.client();
+    const detail = await this.dokploy.callDokploy(
+      () => client.getApplication(app.dokployApplicationId),
+      '读取部署后台应用详情失败',
+    );
+    for (const item of detail.security) {
+      await this.dokploy.callDokploy(() => client.deleteSecurity(item.securityId), '在部署后台删除 Basic Auth 失败');
+    }
+    if (detail.security.length > 0) {
+      await this.audit.record({
+        actorId: user.id,
+        actorTokenId: user.tokenId,
+        action: 'app.basic_auth_cleared',
+        targetType: 'app',
+        targetId: app.id,
+        meta: { slug, removed: detail.security.length, usernames: detail.security.map((s) => s.username) },
+      });
+    }
+    return { ok: true, removed: detail.security.length };
+  }
+
+  /** 按用户名新增或更新（供 MCP 工具直接调用） */
+  async upsertBasicAuth(
+    user: AuthUser,
+    slug: string,
+    dto: CreateAppBasicAuthRequest,
+  ): Promise<AppBasicAuthItem & { created: boolean }> {
+    const app = await this.getApp(slug);
+    this.assertCanManage(app, user, '配置应用 Basic Auth');
+    const list = await this.listBasicAuth(user, slug);
+    const existing = list.items.find((i) => i.username === dto.username);
+    if (existing) {
+      const updated = await this.updateBasicAuth(user, slug, existing.id, {
+        username: dto.username,
+        password: dto.password,
+      });
+      return { ...updated, created: false };
+    }
+    const created = await this.createBasicAuth(user, slug, dto);
+    return { ...created, created: true };
+  }
+
+  /** 按用户名删除（供 MCP 工具直接调用） */
+  async deleteBasicAuthByUsername(
+    user: AuthUser,
+    slug: string,
+    username: string,
+  ): Promise<DeleteAppBasicAuthResult & { username: string }> {
+    const app = await this.getApp(slug);
+    this.assertCanManage(app, user, '配置应用 Basic Auth');
+    const list = await this.listBasicAuth(user, slug);
+    const existing = list.items.find((i) => i.username === username);
+    if (!existing) {
+      throw new NotFoundException({ error: 'NOT_FOUND', message: `Basic Auth 用户名 ${username} 不存在` });
+    }
+    const res = await this.deleteBasicAuth(user, slug, existing.id);
+    return { ...res, username };
   }
 }

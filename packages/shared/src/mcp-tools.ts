@@ -322,6 +322,43 @@ function appTools(): EatToolDef[] {
         required: ['app', 'target', 'content'],
       },
     },
+    {
+      name: 'list_app_basic_auth',
+      description:
+        '查看应用的 HTTP Basic Auth 配置（是否开启及已配置的用户名列表，不返回密码）。仅应用成员可查看。',
+      inputSchema: {
+        type: 'object',
+        properties: { app: { type: 'string', description: '应用 slug（list_apps 查看）' } },
+        required: ['app'],
+      },
+    },
+    {
+      name: 'set_app_basic_auth',
+      description:
+        '为应用新增或更新一组 HTTP Basic Auth 用户名密码（同名则更新密码，否则新增），由部署后台立即生效，无需重新部署。密码仅写入不回显；不要把密码写进代码或日志。仅应用 Owner 或管理员可配置。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          app: { type: 'string', description: '应用 slug（list_apps 查看）' },
+          username: { type: 'string', description: 'Basic Auth 用户名（不含冒号和空白）' },
+          password: { type: 'string', description: 'Basic Auth 密码（不含换行符）' },
+        },
+        required: ['app', 'username', 'password'],
+      },
+    },
+    {
+      name: 'delete_app_basic_auth',
+      description:
+        '删除应用的一组 HTTP Basic Auth 凭证（按用户名删除）。删除最后一组后 Basic Auth 自动关闭，应用将恢复公开可访问。仅应用 Owner 或管理员可操作。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          app: { type: 'string', description: '应用 slug（list_apps 查看）' },
+          username: { type: 'string', description: '要删除的 Basic Auth 用户名' },
+        },
+        required: ['app', 'username'],
+      },
+    },
   ];
 }
 
