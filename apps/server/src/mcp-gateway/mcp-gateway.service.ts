@@ -258,7 +258,7 @@ export class McpGatewayService implements OnModuleInit, OnModuleDestroy {
 
     const refs = new Map<string, Set<string>>();
     const collect = (value: string) => {
-      for (const m of value.matchAll(ENV_REF_PATTERN)) {
+      for (const m of value.matchAll(new RegExp(ENV_REF_PATTERN.source, 'g'))) {
         if (!refs.has(m[1])) refs.set(m[1], new Set());
         refs.get(m[1])!.add(m[2]);
       }

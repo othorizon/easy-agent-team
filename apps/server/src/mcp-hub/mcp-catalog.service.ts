@@ -69,11 +69,11 @@ export class McpCatalogService implements OnModuleInit, OnModuleDestroy {
   }
 
   private hasEnvRefs(config: Pick<ConfigRow, 'url' | 'headers'>): boolean {
-    ENV_REF_PATTERN.lastIndex = 0;
-    if (ENV_REF_PATTERN.test(config.url ?? '')) return true;
+    // 绝不直接对共享 /g 正则调 .test()，否则会留下非零 lastIndex 污染后续 matchAll
+    const pattern = new RegExp(ENV_REF_PATTERN.source);
+    if (pattern.test(config.url ?? '')) return true;
     for (const v of Object.values(config.headers)) {
-      ENV_REF_PATTERN.lastIndex = 0;
-      if (ENV_REF_PATTERN.test(v)) return true;
+      if (pattern.test(v)) return true;
     }
     return false;
   }
@@ -97,7 +97,7 @@ export class McpCatalogService implements OnModuleInit, OnModuleDestroy {
 
     const refs = new Map<string, Set<string>>();
     const collect = (value: string) => {
-      for (const m of value.matchAll(ENV_REF_PATTERN)) {
+      for (const m of value.matchAll(new RegExp(ENV_REF_PATTERN.source, 'g'))) {
         if (!refs.has(m[1])) refs.set(m[1], new Set());
         refs.get(m[1])!.add(m[2]);
       }

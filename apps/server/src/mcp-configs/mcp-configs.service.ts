@@ -606,7 +606,7 @@ export class McpConfigsService {
     // 汇总所有引用，按环境批量解值（一次审计一条）
     const refsByEnv = new Map<string, Set<string>>();
     const collect = (value: string) => {
-      for (const m of value.matchAll(ENV_REF_PATTERN)) {
+      for (const m of value.matchAll(new RegExp(ENV_REF_PATTERN.source, 'g'))) {
         if (!refsByEnv.has(m[1])) refsByEnv.set(m[1], new Set());
         refsByEnv.get(m[1])!.add(m[2]);
       }
