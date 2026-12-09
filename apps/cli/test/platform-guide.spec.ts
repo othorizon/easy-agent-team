@@ -1,7 +1,51 @@
-import { readFileSync } from 'node:fs';
-import { posix, resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, posix, resolve } from 'node:path';
+import type { Command } from 'commander';
 import { describe, expect, it } from 'vitest';
-import { parseSkillFrontmatter, platformGuideSyncSkill, syncSkillSchema } from '@eat/shared';
+import {
+  buildAgentInstallGuide,
+  buildEatTools,
+  buildMcpSetupGuide,
+  EAT_MCP_INSTRUCTIONS,
+  isFolioTool,
+  isOssTool,
+  parseSkillFrontmatter,
+  platformGuideSyncSkill,
+  syncSkillSchema,
+} from '@eat/shared';
+import { createProgram } from '../src/program.js';
+
+function walkFiles(dir: string, prefix = ''): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) out.push(...walkFiles(join(dir, entry.name), rel));
+    else out.push(rel);
+  }
+  return out;
+}
+
+function collectCliText(cmd: Command, trail: string[] = []): Array<{ path: string; text: string }> {
+  const path = [...trail, cmd.name()].join(' ');
+  const rows = [
+    { path, text: cmd.description() },
+    ...cmd.options.map((opt) => ({ path: `${path} ${opt.flags}`, text: opt.description })),
+  ];
+  for (const sub of cmd.commands) rows.push(...collectCliText(sub, [...trail, cmd.name()]));
+  return rows;
+}
+
+function findSubcommand(cmd: Command, name: string): Command | undefined {
+  return cmd.commands.find((sub) => sub.name() === name || sub.aliases().includes(name));
+}
+
+function longFlagsOf(cmd: Command): Set<string> {
+  const flags = new Set<string>(['--help', '--version']);
+  for (const opt of cmd.options) {
+    if (opt.long) flags.add(opt.long);
+  }
+  return flags;
+}
 
 describe('内置平台指南的按需加载结构', () => {
   it('入口只做导航；每个主题链接都能在真实分发文件中找到', () => {
@@ -69,5 +113,133 @@ describe('内置平台指南的按需加载结构', () => {
     expect(ref('aliyun')).toContain('不落盘');
     expect(ref('aliyun')).toContain('只供本人临时使用');
     expect(ref('access')).toContain('db-access|aliyun');
+  });
+
+  it('磁盘上 eat-platform-guide 目录的所有文件都已纳入 platformGuideSyncSkill 清单', () => {
+    const guideDir = resolve(__dirname, '../../../packages/shared/src/eat-platform-guide');
+    const diskFiles = walkFiles(guideDir).sort();
+    const guide = platformGuideSyncSkill();
+    const bundledFiles = ['SKILL.md', ...guide.files.map((f) => f.path)].sort();
+    expect(bundledFiles).toEqual(diskFiles);
+  });
+
+  it('面向 AI 的输出（MCP 工具、指南、安装文案、CLI 帮助）不泄露内部实现名 Dokploy（决策 33）', () => {
+    const guide = platformGuideSyncSkill();
+    const leaks: string[] = [];
+    const check = (label: string, text: string) => {
+      if (/dokploy/i.test(text)) {
+        leaks.push(`${label} mentions "Dokploy". Fix: replace with 「部署后台」 per 决策 33.`);
+      }
+    };
+
+    for (const tool of buildEatTools('remote')) {
+      check(`MCP tool ${tool.name} name`, tool.name);
+      check(`MCP tool ${tool.name} description`, tool.description);
+      check(`MCP tool ${tool.name} inputSchema`, JSON.stringify(tool.inputSchema));
+    }
+    check('EAT_MCP_INSTRUCTIONS', EAT_MCP_INSTRUCTIONS);
+    check('eat-platform-guide/SKILL.md', guide.content);
+    for (const file of guide.files) check(`eat-platform-guide/${file.path}`, file.content);
+    check('install.ts buildAgentInstallGuide', buildAgentInstallGuide('https://eat.example.com'));
+    check('install.ts buildMcpSetupGuide', buildMcpSetupGuide('https://eat.example.com'));
+    for (const entry of collectCliText(createProgram())) check(`CLI help (${entry.path})`, entry.text);
+
+    expect(leaks).toEqual([]);
+  });
+
+  it('MCP 工具定义与本地 CLI stdio / 服务端 HTTP 处理器完全对齐，无漏处理或孤儿分支', () => {
+    const cliMcpSrc = readFileSync(resolve(__dirname, '../src/mcp.ts'), 'utf8');
+    const serverMcpSrc = readFileSync(
+      resolve(__dirname, '../../server/src/mcp-server/mcp-tools.service.ts'),
+      'utf8',
+    );
+    const cliCases = new Set([...cliMcpSrc.matchAll(/case '([^']+)':/g)].map((m) => m[1]));
+    const serverCases = new Set([...serverMcpSrc.matchAll(/case '([^']+)':/g)].map((m) => m[1]));
+
+    const expectedLocal = buildEatTools('local')
+      .map((t) => t.name)
+      .filter((name) => !isOssTool(name) && !isFolioTool(name))
+      .sort();
+    const expectedRemote = buildEatTools('remote')
+      .map((t) => t.name)
+      .filter((name) => !isOssTool(name) && !isFolioTool(name))
+      .sort();
+
+    expect([...cliCases].sort()).toEqual(expectedLocal);
+    expect([...serverCases].sort()).toEqual(expectedRemote);
+  });
+
+  it('面向 Agent 的指南与安装文案中引用的 MCP 工具与 CLI 命令/选项全部真实存在', () => {
+    const remoteToolNames = new Set(buildEatTools('remote').map((t) => t.name));
+    const guide = platformGuideSyncSkill();
+    const docs = [
+      { name: 'eat-platform-guide/SKILL.md', content: guide.content },
+      ...guide.files.map((f) => ({ name: `eat-platform-guide/${f.path}`, content: f.content })),
+      { name: 'EAT_MCP_INSTRUCTIONS', content: EAT_MCP_INSTRUCTIONS },
+      { name: 'install.ts(agent)', content: buildAgentInstallGuide('https://eat.example.com') },
+      { name: 'install.ts(mcp)', content: buildMcpSetupGuide('https://eat.example.com') },
+    ];
+
+    const errors: string[] = [];
+    for (const doc of docs) {
+      for (const m of doc.content.matchAll(/`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/g)) {
+        const name = m[1];
+        if (!remoteToolNames.has(name)) {
+          errors.push(
+            `${doc.name} references unknown MCP tool \`${name}\`. Fix: align with buildEatTools('remote') in packages/shared/src/mcp-tools.ts.`,
+          );
+        }
+      }
+    }
+
+    const program = createProgram();
+    for (const doc of docs) {
+      for (const m of doc.content.matchAll(/`(eat [^`\n]+)`/g)) {
+        const raw = m[1];
+        const beforeDashDash = raw.split(' -- ')[0];
+        const unwrapped = beforeDashDash.replace(/\[([^\]]+)\]/g, ' $1 ');
+        const tokens = unwrapped.split(/\s+/).slice(1);
+        let cmd: Command = program;
+        const walked: string[] = ['eat'];
+
+        for (const tok of tokens) {
+          if (!tok || tok.startsWith('-')) break;
+          if (
+            tok.startsWith('<') ||
+            tok.startsWith('"') ||
+            tok.startsWith("'") ||
+            tok.includes('/') ||
+            tok.includes('|') ||
+            tok === '...'
+          ) {
+            break;
+          }
+          const sub = findSubcommand(cmd, tok);
+          if (sub) {
+            walked.push(tok);
+            cmd = sub;
+          } else if (cmd.registeredArguments.length > 0) {
+            // Positional argument placeholder (e.g. `eat config set sync.dir`, `eat deploy [slug]`)
+            break;
+          } else {
+            errors.push(
+              `${doc.name} cites unknown CLI subcommand "${walked.join(' ')} ${tok}" in \`${raw}\`. Fix: update prose or register the command in apps/cli/src/program.ts.`,
+            );
+            break;
+          }
+        }
+
+        const flags = [...beforeDashDash.matchAll(/(?:^|[\s[])(--[a-z][a-z0-9-]*)/g)].map((x) => x[1]);
+        const validFlags = longFlagsOf(cmd);
+        for (const fl of flags) {
+          if (!validFlags.has(fl)) {
+            errors.push(
+              `${doc.name} cites unknown flag "${fl}" on "${walked.join(' ')}" in \`${raw}\`. Fix: update prose or add the option in apps/cli/src.`,
+            );
+          }
+        }
+      }
+    }
+    expect(errors).toEqual([]);
   });
 });
