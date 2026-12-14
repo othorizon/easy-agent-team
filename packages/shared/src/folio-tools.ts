@@ -15,7 +15,7 @@ const folioArg = { folio: slugSchema, accessToken: z.string().max(4096).optional
 const threadArg = { ...folioArg, threadId: z.string().uuid() };
 export const FOLIO_TOOL_SPECS = {
   list_folios: {
-    description: '列出 Folio。静态发布无需审批，也不创建 Dokploy 应用。',
+    description: '列出 Folio。静态发布无需审批，也不创建部署后台应用。',
     schema: z.object({}),
   },
   create_folio: {
