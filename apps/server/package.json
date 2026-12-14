@@ -7,7 +7,7 @@
     "build": "tsc -p tsconfig.build.json",
     "dev": "npm run build && node dist/main.js",
     "start": "node dist/main.js",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.ram-contract.json --noEmit && tsc -p tsconfig.ui-qa.json --noEmit",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",

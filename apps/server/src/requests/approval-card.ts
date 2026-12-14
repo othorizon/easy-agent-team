@@ -66,7 +66,6 @@ const row = (...buttons: Record<string, unknown>[]) => ({
 });
 
 export function approvalCardLines(r: ApprovalCardRow, audience: 'approver' | 'requester'): string {
-  const details = r.details ?? {};
   return [
     ...(r.self_confirm ? ['确认方式：本人确认（由 CLI / MCP 发起）'] : []),
     `申请类型：${r.type_label ?? REQUEST_TYPES[r.type as keyof typeof REQUEST_TYPES] ?? r.type}`,

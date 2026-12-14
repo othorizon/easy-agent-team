@@ -7,7 +7,7 @@ import { apps, appMembers, apiTokens, users, githubAccounts, githubOauthStates, 
 import { encryptSecret, decryptSecret, sha256Hex } from '../common/crypto';
 import { loadConfig } from '../config';
 import { NotifierService } from '../notify/notifier.service';
-import { GithubStore, TaskRow, githubFullName, repositoryIdentity } from './github.store';
+import { GithubStore, TaskRow, githubFullName } from './github.store';
 import { GithubClient, GithubConfig, GithubError, GithubWaiting, roleRank } from './github.client';
 import { GithubSetupService } from './github-setup.service';
 

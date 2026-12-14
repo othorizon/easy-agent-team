@@ -56,6 +56,9 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - name: Check repository invariants
+        run: pnpm check:repo
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -64,6 +67,9 @@ jobs:
 
       - name: Typecheck all packages
         run: pnpm typecheck
+
+      - name: Check web UI conventions
+        run: pnpm --filter @eat/web test
 
   test-cli:
     name: Test CLI

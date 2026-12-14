@@ -18,7 +18,7 @@ import {
   configDigest,
   SiteCdnInfrastructure,
 } from './site-cdn.infrastructure';
-import { SiteDns, SiteSetupError, type SiteDnsClient, type DnsRecord } from './site-dns.service';
+import { SiteDns, SiteSetupError, type DnsRecord } from './site-dns.service';
 import { SiteInfrastructure } from './site-infrastructure.service';
 import type { SiteSettingRow } from './site-settings.store';
 
@@ -221,7 +221,7 @@ export class SiteCdnService implements OnModuleInit, OnApplicationShutdown {
     await settle();
     return configs;
   }
-  private async owned(row: SiteCdnRow, base: SiteSettingRow, c: CdnCredentials) {
+  private async owned(base: SiteSettingRow, c: CdnCredentials) {
     const result = await this.api.call(c, 'ListTagResources', {
       ResourceType: 'DOMAIN',
       'ResourceId.1': cdnDomain(base),
@@ -325,7 +325,7 @@ export class SiteCdnService implements OnModuleInit, OnApplicationShutdown {
       detail = await this.detail(c, domain);
     }
     if (!detail) throw new SiteSetupError('等待 CDN 域名创建完成');
-    await this.owned(row, base, c);
+    await this.owned(base, c);
     guard();
     row.resources.owned = true;
     row.resources.creating = false;
@@ -697,7 +697,7 @@ export class SiteCdnService implements OnModuleInit, OnApplicationShutdown {
     }
   }
   private async disable(row: SiteCdnRow, base: SiteSettingRow, c: CdnCredentials, guard: () => void) {
-    await this.owned(row, base, c);
+    await this.owned(base, c);
     guard();
     row.resources.owned = true;
     await this.journal(row);

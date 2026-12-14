@@ -30,7 +30,6 @@ import { OssToolsService } from '../src/oss/oss-tools.service';
 import { TestOssCloud } from './oss-fixture';
 import { RamCloud } from '../src/ram/ram-cloud';
 import { TestRamCloud } from './ram-fixture';
-import { decryptSecret, encryptSecret } from '../src/common/crypto';
 
 let app: NestFastifyApplication,
   db: Db,

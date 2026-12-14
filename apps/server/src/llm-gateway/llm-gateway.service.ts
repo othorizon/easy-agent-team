@@ -36,7 +36,7 @@ export class LlmGatewayService implements OnModuleInit, OnModuleDestroy {
   private readonly lockPool: Pool;
   constructor(
     @Inject(DB) private readonly db: Db,
-    @Inject(PG_POOL) private readonly pool: Pool,
+    @Inject(PG_POOL) pool: Pool,
     private readonly settings: LlmSettingsService,
     private readonly audit: AuditService,
   ) {

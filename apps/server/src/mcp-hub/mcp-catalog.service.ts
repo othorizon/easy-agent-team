@@ -9,7 +9,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { and, eq, inArray, isNull, notInArray } from 'drizzle-orm';
-import { ENV_REF_PATTERN } from '@eat/shared';
+import { collectEnvRefs, hasEnvRef, replaceEnvRefs } from '@eat/shared';
 import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.decorators';
 import { DB, type Db } from '../db/db.module';
@@ -69,13 +69,8 @@ export class McpCatalogService implements OnModuleInit, OnModuleDestroy {
   }
 
   private hasEnvRefs(config: Pick<ConfigRow, 'url' | 'headers'>): boolean {
-    // 绝不直接对共享 /g 正则调 .test()，否则会留下非零 lastIndex 污染后续 matchAll
-    const pattern = new RegExp(ENV_REF_PATTERN.source);
-    if (pattern.test(config.url ?? '')) return true;
-    for (const v of Object.values(config.headers)) {
-      if (pattern.test(v)) return true;
-    }
-    return false;
+    if (hasEnvRef(config.url ?? '')) return true;
+    return Object.values(config.headers).some(hasEnvRef);
   }
 
   /** 配置被修改时清理该配置下所有用户的直连解析缓存 */
@@ -95,15 +90,7 @@ export class McpCatalogService implements OnModuleInit, OnModuleDestroy {
       return cached.target;
     }
 
-    const refs = new Map<string, Set<string>>();
-    const collect = (value: string) => {
-      for (const m of value.matchAll(new RegExp(ENV_REF_PATTERN.source, 'g'))) {
-        if (!refs.has(m[1])) refs.set(m[1], new Set());
-        refs.get(m[1])!.add(m[2]);
-      }
-    };
-    collect(config.url ?? '');
-    Object.values(config.headers).forEach(collect);
+    const refs = collectEnvRefs([config.url ?? '', ...Object.values(config.headers)]);
 
     const resolved = new Map<string, string>();
     const denied: Array<{ environment: string; key: string; howToRequest: string }> = [];
@@ -126,7 +113,7 @@ export class McpCatalogService implements OnModuleInit, OnModuleDestroy {
       });
     }
     const render = (value: string) =>
-      value.replace(ENV_REF_PATTERN, (_whole, envSlug: string, key: string) => resolved.get(`${envSlug}/${key}`) ?? '');
+      replaceEnvRefs(value, (_whole, envSlug, key) => resolved.get(`${envSlug}/${key}`) ?? '');
     const rawUrl = render(config.url ?? '');
     const headers = Object.fromEntries(Object.entries(config.headers).map(([k, v]) => [k, render(v)]));
     const url = await assertSafeUpstream(rawUrl);
