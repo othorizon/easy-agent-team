@@ -7,8 +7,11 @@ process.env.EAT_MCP_GATEWAY_ALLOW_PRIVATE = '1';
 
 import { ForbiddenException, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { collectEnvRefs, hasEnvRef, replaceEnvRefs } from '@eat/shared';
+import * as fs from 'node:fs';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { needsSelfConfirm, WEB_ONLY_KEY, type AuthUser } from '../src/auth/auth.decorators';
 import { AuthGuard } from '../src/auth/auth.guard';
@@ -294,5 +297,64 @@ describe('Self-confirm security & AuthGuard @WebOnly', () => {
   it('tokenizes mixed Chinese and English capability search queries', () => {
     const tokens = tokenizeQuery('排查线上报错 sentry_issues');
     expect(tokens).toEqual(expect.arrayContaining(['排查', '线上', '报错', 'sentry', 'issues', 'sentry_issues']));
+  });
+});
+
+describe('Stateless env-ref helpers & no shared stateful RegExp guardrail', () => {
+  it('detects, collects, and replaces ${env:slug/KEY} without shared lastIndex state', () => {
+    const sample = 'Bearer ${env:prod-api/TOKEN} and ${env:prod-api/ORG_ID} + ${env:shared/KEY_1}';
+    // Repeated interleaved calls must produce identical results every time
+    for (let i = 0; i < 3; i++) {
+      expect(hasEnvRef(sample)).toBe(true);
+      expect(hasEnvRef('Bearer plain-token')).toBe(false);
+      const refs = collectEnvRefs([sample, 'https://${env:prod-api/TOKEN}.example.com']);
+      expect([...refs.keys()].sort()).toEqual(['prod-api', 'shared']);
+      expect([...refs.get('prod-api')!].sort()).toEqual(['ORG_ID', 'TOKEN']);
+      expect([...refs.get('shared')!]).toEqual(['KEY_1']);
+      expect(replaceEnvRefs(sample, (_whole, env, key) => `<${env}:${key}>`)).toBe(
+        'Bearer <prod-api:TOKEN> and <prod-api:ORG_ID> + <shared:KEY_1>',
+      );
+    }
+  });
+
+  it('forbids module-level /g or /y RegExp constants across workspace source files', () => {
+    const repoRoot = path.resolve(__dirname, '../../..');
+    const roots = [
+      path.join(repoRoot, 'packages/shared/src'),
+      path.join(repoRoot, 'apps/server/src'),
+      path.join(repoRoot, 'apps/cli/src'),
+      path.join(repoRoot, 'apps/web/src'),
+    ];
+    const collectTsFiles = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...collectTsFiles(full));
+        else if (/\.(ts|tsx)$/.test(entry.name) && !entry.name.endsWith('.d.ts')) out.push(full);
+      }
+      return out;
+    };
+
+    const statefulRegexDecl =
+      /^(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:\/(?:\\.|[^/\\\n])+\/[a-z]*[gy][a-z]*|new\s+RegExp\([^;\n]*['"][a-z]*[gy][a-z]*['"]\s*\))/;
+    const violations: string[] = [];
+
+    for (const root of roots) {
+      for (const file of collectTsFiles(root)) {
+        const lines = fs.readFileSync(file, 'utf8').split('\n');
+        lines.forEach((line, idx) => {
+          const match = line.match(statefulRegexDecl);
+          if (match) {
+            const rel = path.relative(repoRoot, file);
+            violations.push(
+              `${rel}:${idx + 1} declares module-level stateful RegExp "${match[1]}" (/g or /y). ` +
+                'Fix: store the pattern source string or export a factory/helper that creates a fresh RegExp per call (avoids shared lastIndex pollution).',
+            );
+          }
+        });
+      }
+    }
+
+    expect(violations).toEqual([]);
   });
 });

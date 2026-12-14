@@ -20,7 +20,39 @@ import { slugSchema } from './common.js';
  *   解析不到就保留占位符并给申请指引。
  */
 
-export const ENV_REF_PATTERN = /\$\{env:([a-z0-9][a-z0-9-]*)\/([A-Za-z_][A-Za-z0-9_]*)\}/g;
+const ENV_REF_SOURCE = String.raw`\$\{env:([a-z0-9][a-z0-9-]*)\/([A-Za-z_][A-Za-z0-9_]*)\}`;
+const ENV_REF_TEST = new RegExp(ENV_REF_SOURCE);
+
+/** 检查字符串是否包含 `${env:<slug>/<KEY>}` 引用（无状态，不共享 lastIndex） */
+export function hasEnvRef(value: string): boolean {
+  return ENV_REF_TEST.test(value);
+}
+
+/** 收集一组字符串中的所有 `${env:<slug>/<KEY>}` 引用，按环境分组去重 */
+export function collectEnvRefs(values: Iterable<string>): Map<string, Set<string>> {
+  const refs = new Map<string, Set<string>>();
+  for (const value of values) {
+    for (const match of value.matchAll(new RegExp(ENV_REF_SOURCE, 'g'))) {
+      const envSlug = match[1];
+      const key = match[2];
+      let keys = refs.get(envSlug);
+      if (!keys) {
+        keys = new Set<string>();
+        refs.set(envSlug, keys);
+      }
+      keys.add(key);
+    }
+  }
+  return refs;
+}
+
+/** 替换字符串中的所有 `${env:<slug>/<KEY>}` 引用（每次使用全新 RegExp，不共享 lastIndex） */
+export function replaceEnvRefs(
+  value: string,
+  replacer: (whole: string, envSlug: string, key: string) => string,
+): string {
+  return value.replace(new RegExp(ENV_REF_SOURCE, 'g'), replacer);
+}
 
 const kvSchema = z.record(z.string().max(100), z.string().max(2000));
 
