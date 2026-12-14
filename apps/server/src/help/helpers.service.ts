@@ -5,7 +5,6 @@ import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.decorators';
 import { DB, type Db } from '../db/db.module';
 import { feishuBindings, skills, users, userNotifications } from '../db/schema';
-import { UserNotificationsService } from '../notify/user-notifications.service';
 import { FeishuAppService } from '../notify/feishu/feishu-app.service';
 
 @Injectable()
@@ -13,7 +12,6 @@ export class HelpersService {
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly audit: AuditService,
-    private readonly notifications: UserNotificationsService,
     private readonly feishu: FeishuAppService,
   ) {}
 
@@ -65,9 +63,5 @@ export class HelpersService {
       })),
       skillAuthors: skillAuthors.filter((s) => s.skillSlug),
     };
-  }
-
-  webhookOf(userId: string, kind: 'help' | 'reply') {
-    return this.notifications.webhookOf(userId, kind);
   }
 }

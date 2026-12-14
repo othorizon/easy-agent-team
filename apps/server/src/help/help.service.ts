@@ -16,7 +16,6 @@ import { loadConfig } from '../config';
 import { DB, type Db } from '../db/db.module';
 import { experiences, helpMessages, helpRequests, skills, users } from '../db/schema';
 import { NotifierService } from '../notify/notifier.service';
-import { HelpersService } from './helpers.service';
 
 type HelpRow = typeof helpRequests.$inferSelect;
 
@@ -27,7 +26,6 @@ const RATE_LIMIT = Number(process.env.EAT_HELP_RATE_LIMIT ?? 10);
 export class HelpService {
   constructor(
     @Inject(DB) private readonly db: Db,
-    private readonly helpers: HelpersService,
     private readonly notifier: NotifierService,
     private readonly audit: AuditService,
   ) {}

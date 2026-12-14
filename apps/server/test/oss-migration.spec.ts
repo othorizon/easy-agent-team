@@ -40,7 +40,6 @@ class MigrationRamCloud extends TestRamCloud {
 const ram = new MigrationRamCloud();
 const cloud = new TestOssCloud(ram);
 const management = { accessKeyId: 'management-test', accessKeySecret: 'management-test-secret' };
-const path = '/api/admin/oss-settings/migration-preview';
 let app: NestFastifyApplication, db: Db, service: OssService;
 let admin: string, member: string, other: string, disabled: string;
 let memberId: string, otherId: string, disabledId: string;
