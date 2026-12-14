@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,7 +31,9 @@ function checkDrizzleMigrations() {
         `drizzle: entry "${entry.tag}" has when=${entry.when}, which is not strictly greater than previous when=${prevWhen}. Drizzle silently skips non-monotonic migrations (决策 84). Fix: set when > ${prevWhen}.`,
       );
     }
-    prevWhen = typeof entry.when === 'number' ? entry.when : prevWhen;
+    if (typeof entry.when === 'number' && Number.isFinite(entry.when)) {
+      prevWhen = Math.max(prevWhen, entry.when);
+    }
 
     if (typeof entry.tag !== 'string' || !entry.tag) {
       errors.push(`drizzle: entry at idx=${i} is missing a valid tag.`);
@@ -120,9 +122,11 @@ function checkDockerfileParity() {
   }
 }
 
+const IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', '.scratch', '.agents']);
+
 function walkScripts(dir, matchExt, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === 'dist') continue;
+    if (IGNORED_DIRS.has(entry.name)) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) walkScripts(full, matchExt, out);
     else if (matchExt(entry.name)) out.push(full);
@@ -160,16 +164,18 @@ function checkPythonScripts() {
       { stdio: 'pipe' },
     );
   } catch (err) {
-    const stderr = err?.stderr?.toString()?.trim() || String(err);
-    errors.push(`python (ast.parse): syntax check failed:\n    ${stderr}`);
+    if (err?.code === 'ENOENT') {
+      errors.push('python (ast.parse): `python3` was not found in PATH.');
+    } else {
+      const stderr = err?.stderr?.toString()?.trim() || String(err);
+      errors.push(`python (ast.parse): syntax check failed:\n    ${stderr}`);
+    }
   }
   return pyFiles.length;
 }
 
 function checkMjsScripts() {
-  const scriptsDir = join(repoRoot, 'scripts');
-  if (!existsSync(scriptsDir) || !statSync(scriptsDir).isDirectory()) return 0;
-  const mjsFiles = walkScripts(scriptsDir, (name) => name.endsWith('.mjs')).sort();
+  const mjsFiles = walkScripts(repoRoot, (name) => name.endsWith('.mjs')).sort();
   for (const file of mjsFiles) {
     try {
       execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });

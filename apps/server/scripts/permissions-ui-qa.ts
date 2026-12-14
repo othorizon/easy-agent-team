@@ -15,7 +15,6 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import * as bcrypt from 'bcryptjs';
-import { eq } from 'drizzle-orm';
 import { AppModule } from '../src/app.module';
 import { DB, type Db } from '../src/db/db.module';
 import * as schema from '../src/db/schema';

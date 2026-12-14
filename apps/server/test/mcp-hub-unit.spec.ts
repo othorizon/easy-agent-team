@@ -12,6 +12,7 @@ import * as fs from 'node:fs';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as path from 'node:path';
+import * as ts from 'typescript';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { needsSelfConfirm, WEB_ONLY_KEY, type AuthUser } from '../src/auth/auth.decorators';
 import { AuthGuard } from '../src/auth/auth.guard';
@@ -335,23 +336,77 @@ describe('Stateless env-ref helpers & no shared stateful RegExp guardrail', () =
       return out;
     };
 
-    const statefulRegexDecl =
-      /^(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:\/(?:\\.|[^/\\\n])+\/[a-z]*[gy][a-z]*|new\s+RegExp\([^;\n]*['"][a-z]*[gy][a-z]*['"]\s*\))/;
+    const unwrap = (expr: ts.Expression): ts.Expression => {
+      let cur = expr;
+      while (
+        ts.isParenthesizedExpression(cur) ||
+        ts.isAsExpression(cur) ||
+        ts.isSatisfiesExpression(cur) ||
+        ts.isTypeAssertionExpression(cur)
+      ) {
+        cur = cur.expression;
+      }
+      return cur;
+    };
+
+    const isStatefulRegexExpr = (expr: ts.Expression): boolean => {
+      const target = unwrap(expr);
+      if (ts.isRegularExpressionLiteral(target)) {
+        const text = target.getText();
+        const lastSlash = text.lastIndexOf('/');
+        const flags = lastSlash >= 0 ? text.slice(lastSlash + 1) : '';
+        return /[gy]/.test(flags);
+      }
+      if (
+        (ts.isNewExpression(target) || ts.isCallExpression(target)) &&
+        ts.isIdentifier(target.expression) &&
+        target.expression.text === 'RegExp' &&
+        target.arguments &&
+        target.arguments.length >= 2
+      ) {
+        const flagsArg = unwrap(target.arguments[1]);
+        if (ts.isStringLiteral(flagsArg) || ts.isNoSubstitutionTemplateLiteral(flagsArg)) {
+          return /[gy]/.test(flagsArg.text);
+        }
+      }
+      return false;
+    };
+
     const violations: string[] = [];
 
     for (const root of roots) {
       for (const file of collectTsFiles(root)) {
-        const lines = fs.readFileSync(file, 'utf8').split('\n');
-        lines.forEach((line, idx) => {
-          const match = line.match(statefulRegexDecl);
-          if (match) {
-            const rel = path.relative(repoRoot, file);
-            violations.push(
-              `${rel}:${idx + 1} declares module-level stateful RegExp "${match[1]}" (/g or /y). ` +
-                'Fix: store the pattern source string or export a factory/helper that creates a fresh RegExp per call (avoids shared lastIndex pollution).',
-            );
+        const source = fs.readFileSync(file, 'utf8');
+        const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+        const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind);
+        const rel = path.relative(repoRoot, file);
+
+        const report = (node: ts.Node, name: string, scope: string) => {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+          violations.push(
+            `${rel}:${line} declares ${scope} stateful RegExp "${name}" (/g or /y). ` +
+              'Fix: store the pattern source string or export a factory/helper that creates a fresh RegExp per call (avoids shared lastIndex pollution).',
+          );
+        };
+
+        const visit = (node: ts.Node) => {
+          if (ts.isVariableStatement(node) && node.parent === sf) {
+            for (const decl of node.declarationList.declarations) {
+              if (decl.initializer && isStatefulRegexExpr(decl.initializer)) {
+                report(decl, decl.name.getText(sf), 'module-level');
+              }
+            }
+          } else if (
+            ts.isPropertyDeclaration(node) &&
+            node.initializer &&
+            node.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword) &&
+            isStatefulRegexExpr(node.initializer)
+          ) {
+            report(node, node.name.getText(sf), 'class-static');
           }
-        });
+          ts.forEachChild(node, visit);
+        };
+        visit(sf);
       }
     }
 

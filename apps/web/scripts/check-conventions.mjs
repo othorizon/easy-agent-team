@@ -1,9 +1,14 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const webRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const srcRoot = join(webRoot, 'src');
+
+const BROWSER_DIALOGS = new Set(['confirm', 'alert', 'prompt']);
+// `<iframe title="...">` is a required accessibility label, not a hover tooltip.
+const ALLOWED_NATIVE_TITLE_TAGS = new Set(['iframe']);
 
 function collectFiles(dir) {
   const out = [];
@@ -15,111 +20,78 @@ function collectFiles(dir) {
   return out;
 }
 
-/** Strip JS/TS comments while preserving newline count so reported line numbers stay exact. */
-function stripComments(source) {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
-    .replace(/(^|[^:\\])\/\/[^\n]*/g, (m, prefix) => prefix + ' '.repeat(m.length - prefix.length));
+function unwrapParens(expr) {
+  let cur = expr;
+  while (ts.isParenthesizedExpression(cur)) cur = cur.expression;
+  return cur;
 }
 
-function lineAt(source, index) {
-  let line = 1;
-  for (let i = 0; i < index; i++) {
-    if (source.charCodeAt(i) === 10) line += 1;
-  }
-  return line;
+function lineOf(sf, node) {
+  return sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
 }
-
-/**
- * Find native HTML JSX opening tags (lowercase tag names like `<span>`, `<button>`)
- * that pass a `title=` prop, correctly skipping nested `{...}` expressions and quoted strings.
- */
-function findNativeHtmlTitleProps(source) {
-  const hits = [];
-  const tagStartRe = /<([a-z][a-z0-9]*)(?=[\s/>])/g;
-  for (const match of source.matchAll(tagStartRe)) {
-    let i = (match.index ?? 0) + match[0].length;
-    let braceDepth = 0;
-    let quote = null;
-    while (i < source.length) {
-      const ch = source[i];
-      if (quote) {
-        if (ch === '\\') {
-          i += 2;
-          continue;
-        }
-        if (ch === quote) quote = null;
-        i += 1;
-        continue;
-      }
-      if (ch === '"' || ch === "'" || ch === '`') {
-        quote = ch;
-        i += 1;
-        continue;
-      }
-      if (ch === '{') {
-        braceDepth += 1;
-        i += 1;
-        continue;
-      }
-      if (ch === '}') {
-        if (braceDepth > 0) braceDepth -= 1;
-        i += 1;
-        continue;
-      }
-      if (braceDepth === 0) {
-        if (ch === '>') break;
-        if (
-          /\s/.test(source[i - 1] ?? '') &&
-          source.startsWith('title', i) &&
-          /^title\s*=/.test(source.slice(i, i + 12))
-        ) {
-          hits.push(i);
-        }
-      }
-      i += 1;
-    }
-  }
-  return hits;
-}
-
-const regexRules = [
-  {
-    name: 'no-iso-slice-time',
-    pattern: () => /\.toISOString\(\)\s*\.\s*slice\(/g,
-    message:
-      'Do not slice ISO strings to format timestamps (renders UTC instead of local time). Fix: use `formatDateTime()` from `lib/format` (决策 49).',
-  },
-  {
-    name: 'no-browser-dialogs',
-    pattern: () => /\bwindow\.(?:confirm|alert|prompt)\s*\(/g,
-    message:
-      'Do not use blocking browser dialogs. Fix: use `<Confirm>` from `components/confirm` or `toast` from `sonner`.',
-  },
-];
 
 const violations = [];
-const files = collectFiles(srcRoot);
+const files = collectFiles(srcRoot).sort();
 
 for (const file of files) {
-  const raw = readFileSync(file, 'utf8');
-  const cleaned = stripComments(raw);
+  const source = readFileSync(file, 'utf8');
+  const scriptKind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKind);
   const rel = relative(webRoot, file);
 
-  if (file.endsWith('.tsx')) {
-    for (const index of findNativeHtmlTitleProps(cleaned)) {
-      violations.push(
-        `${rel}:${lineAt(cleaned, index)} [no-native-html-title] Do not use native HTML \`title=\` attribute. Fix: wrap the element with \`<Tip content="...">\` from \`components/ui/tooltip\` (决策 83).`,
-      );
+  const visit = (node) => {
+    // [no-native-html-title]
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      if (ts.isIdentifier(node.tagName)) {
+        const tag = node.tagName.text;
+        if (/^[a-z]/.test(tag) && !ALLOWED_NATIVE_TITLE_TAGS.has(tag)) {
+          for (const prop of node.attributes.properties) {
+            if (ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name) && prop.name.text === 'title') {
+              violations.push(
+                `${rel}:${lineOf(sf, prop)} [no-native-html-title] Do not use native HTML \`title=\` attribute on <${tag}>. Fix: wrap the element with \`<Tip content="...">\` from \`components/ui/tooltip\` (决策 83).`,
+              );
+            }
+          }
+        }
+      }
     }
-  }
 
-  for (const rule of regexRules) {
-    for (const match of cleaned.matchAll(rule.pattern())) {
-      const line = lineAt(cleaned, match.index ?? 0);
-      violations.push(`${rel}:${line} [${rule.name}] ${rule.message}`);
+    if (ts.isCallExpression(node)) {
+      const callee = unwrapParens(node.expression);
+
+      // [no-iso-slice-time]: *.toISOString().slice(...)
+      if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'slice') {
+        const receiver = unwrapParens(callee.expression);
+        if (
+          ts.isCallExpression(receiver) &&
+          ts.isPropertyAccessExpression(receiver.expression) &&
+          receiver.expression.name.text === 'toISOString'
+        ) {
+          violations.push(
+            `${rel}:${lineOf(sf, node)} [no-iso-slice-time] Do not slice ISO strings to format timestamps (renders UTC instead of local time). Fix: use \`formatDateTime()\` from \`lib/format\` (决策 49).`,
+          );
+        }
+      }
+
+      // [no-browser-dialogs]: confirm()/alert()/prompt() or window|globalThis.<dialog>()
+      const isGlobalDialog =
+        ts.isPropertyAccessExpression(callee) &&
+        ts.isIdentifier(callee.expression) &&
+        (callee.expression.text === 'window' || callee.expression.text === 'globalThis') &&
+        BROWSER_DIALOGS.has(callee.name.text);
+      const isBareDialog = ts.isIdentifier(callee) && BROWSER_DIALOGS.has(callee.text);
+
+      if (isGlobalDialog || isBareDialog) {
+        violations.push(
+          `${rel}:${lineOf(sf, node)} [no-browser-dialogs] Do not use blocking browser dialogs. Fix: use \`<Confirm>\` from \`components/confirm\` or \`toast\` from \`sonner\`.`,
+        );
+      }
     }
-  }
+
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sf);
 }
 
 if (violations.length > 0) {

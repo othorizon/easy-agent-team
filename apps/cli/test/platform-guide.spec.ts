@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import type { Command } from 'commander';
+import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import {
   buildAgentInstallGuide,
@@ -45,6 +46,49 @@ function longFlagsOf(cmd: Command): Set<string> {
     if (opt.long) flags.add(opt.long);
   }
   return flags;
+}
+
+/** Extract direct string-literal `case '...'` labels from the switch matching `switchExpr`. */
+function extractSwitchCases(filePath: string, switchExpr: string): string[] {
+  const source = readFileSync(filePath, 'utf8');
+  const sf = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const cases: string[] = [];
+  let matchedSwitches = 0;
+
+  const visit = (node: ts.Node) => {
+    if (ts.isSwitchStatement(node) && node.expression.getText(sf) === switchExpr) {
+      matchedSwitches += 1;
+      for (const clause of node.caseBlock.clauses) {
+        if (ts.isCaseClause(clause) && ts.isStringLiteral(clause.expression)) {
+          cases.push(clause.expression.text);
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+
+  expect(matchedSwitches, `Expected switch (${switchExpr}) in ${filePath}`).toBeGreaterThan(0);
+  return cases;
+}
+
+/** Extract `eat ...` CLI commands from both inline backticks and fenced shell code blocks. */
+function extractEatCommands(markdown: string): string[] {
+  const commands: string[] = [];
+  const fenceRe = /```(?:sh|bash|shell)\r?\n([\s\S]*?)```/g;
+  for (const m of markdown.matchAll(fenceRe)) {
+    // Join backslash line continuations before scanning lines
+    const joined = m[1].replace(/\\\r?\n\s*/g, ' ');
+    for (const rawLine of joined.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line.startsWith('eat ')) commands.push(line);
+    }
+  }
+  const withoutFences = markdown.replace(/```[\s\S]*?```/g, '');
+  for (const m of withoutFences.matchAll(/`(eat [^`\n]+)`/g)) {
+    commands.push(m[1]);
+  }
+  return commands;
 }
 
 describe('内置平台指南的按需加载结构', () => {
@@ -132,10 +176,12 @@ describe('内置平台指南的按需加载结构', () => {
       }
     };
 
-    for (const tool of buildEatTools('remote')) {
-      check(`MCP tool ${tool.name} name`, tool.name);
-      check(`MCP tool ${tool.name} description`, tool.description);
-      check(`MCP tool ${tool.name} inputSchema`, JSON.stringify(tool.inputSchema));
+    for (const mode of ['remote', 'local'] as const) {
+      for (const tool of buildEatTools(mode)) {
+        check(`MCP tool (${mode}) ${tool.name} name`, tool.name);
+        check(`MCP tool (${mode}) ${tool.name} description`, tool.description);
+        check(`MCP tool (${mode}) ${tool.name} inputSchema`, JSON.stringify(tool.inputSchema));
+      }
     }
     check('EAT_MCP_INSTRUCTIONS', EAT_MCP_INSTRUCTIONS);
     check('eat-platform-guide/SKILL.md', guide.content);
@@ -148,29 +194,47 @@ describe('内置平台指南的按需加载结构', () => {
   });
 
   it('MCP 工具定义与本地 CLI stdio / 服务端 HTTP 处理器完全对齐，无漏处理或孤儿分支', () => {
-    const cliMcpSrc = readFileSync(resolve(__dirname, '../src/mcp.ts'), 'utf8');
-    const serverMcpSrc = readFileSync(
+    const cliCases = extractSwitchCases(resolve(__dirname, '../src/mcp.ts'), 'req.params.name');
+    const serverCases = extractSwitchCases(
       resolve(__dirname, '../../server/src/mcp-server/mcp-tools.service.ts'),
-      'utf8',
+      'name',
     );
-    const cliCases = new Set([...cliMcpSrc.matchAll(/case '([^']+)':/g)].map((m) => m[1]));
-    const serverCases = new Set([...serverMcpSrc.matchAll(/case '([^']+)':/g)].map((m) => m[1]));
+    const sharedOssCases = extractSwitchCases(resolve(__dirname, '../../../packages/shared/src/oss-tools.ts'), 'name');
+    const serverOssCases = extractSwitchCases(
+      resolve(__dirname, '../../server/src/oss/oss-tools.service.ts'),
+      'name',
+    );
+    const sharedFolioCases = extractSwitchCases(
+      resolve(__dirname, '../../../packages/shared/src/folio-tools.ts'),
+      'name',
+    );
+    const serverFolioCases = extractSwitchCases(
+      resolve(__dirname, '../../server/src/sites/folio-tools.service.ts'),
+      'name',
+    );
 
-    const expectedLocal = buildEatTools('local')
-      .map((t) => t.name)
-      .filter((name) => !isOssTool(name) && !isFolioTool(name))
-      .sort();
-    const expectedRemote = buildEatTools('remote')
-      .map((t) => t.name)
-      .filter((name) => !isOssTool(name) && !isFolioTool(name))
-      .sort();
+    const localTools = buildEatTools('local').map((t) => t.name);
+    const remoteTools = buildEatTools('remote').map((t) => t.name);
 
-    expect([...cliCases].sort()).toEqual(expectedLocal);
-    expect([...serverCases].sort()).toEqual(expectedRemote);
+    const expectedLocalCore = localTools.filter((name) => !isOssTool(name) && !isFolioTool(name)).sort();
+    const expectedRemoteCore = remoteTools.filter((name) => !isOssTool(name) && !isFolioTool(name)).sort();
+    const expectedOss = remoteTools.filter(isOssTool).sort();
+    const expectedFolio = remoteTools.filter(isFolioTool).sort();
+
+    expect([...new Set(cliCases)].sort()).toEqual(expectedLocalCore);
+    expect([...new Set(serverCases)].sort()).toEqual(expectedRemoteCore);
+    expect([...new Set(sharedOssCases)].sort()).toEqual(expectedOss);
+    expect([...new Set(serverOssCases)].sort()).toEqual(expectedOss);
+    expect([...new Set(sharedFolioCases)].sort()).toEqual(expectedFolio);
+    expect([...new Set(serverFolioCases)].sort()).toEqual(expectedFolio);
   });
 
   it('面向 Agent 的指南与安装文案中引用的 MCP 工具与 CLI 命令/选项全部真实存在', () => {
     const remoteToolNames = new Set(buildEatTools('remote').map((t) => t.name));
+    // All EAT MCP tools start with an action verb prefix (get_, list_, create_, ...).
+    // Scoping to those prefixes catches dead/typo tool names (e.g. get_deploy_logs) without
+    // false-positiving on snake_case JSON fields or identifiers like `image_key` / `user_id`.
+    const toolVerbPrefixes = new Set([...remoteToolNames].map((n) => n.split('_')[0]));
     const guide = platformGuideSyncSkill();
     const docs = [
       { name: 'eat-platform-guide/SKILL.md', content: guide.content },
@@ -182,9 +246,11 @@ describe('内置平台指南的按需加载结构', () => {
 
     const errors: string[] = [];
     for (const doc of docs) {
-      for (const m of doc.content.matchAll(/`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/g)) {
+      const proseOnly = doc.content.replace(/```[\s\S]*?```/g, '');
+      for (const m of proseOnly.matchAll(/`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/g)) {
         const name = m[1];
-        if (!remoteToolNames.has(name)) {
+        const prefix = name.split('_')[0];
+        if (toolVerbPrefixes.has(prefix) && !remoteToolNames.has(name)) {
           errors.push(
             `${doc.name} references unknown MCP tool \`${name}\`. Fix: align with buildEatTools('remote') in packages/shared/src/mcp-tools.ts.`,
           );
@@ -194,8 +260,7 @@ describe('内置平台指南的按需加载结构', () => {
 
     const program = createProgram();
     for (const doc of docs) {
-      for (const m of doc.content.matchAll(/`(eat [^`\n]+)`/g)) {
-        const raw = m[1];
+      for (const raw of extractEatCommands(doc.content)) {
         const beforeDashDash = raw.split(' -- ')[0];
         const unwrapped = beforeDashDash.replace(/\[([^\]]+)\]/g, ' $1 ');
         const tokens = unwrapped.split(/\s+/).slice(1);

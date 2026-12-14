@@ -20,7 +20,7 @@ import { slugSchema } from './common.js';
  *   解析不到就保留占位符并给申请指引。
  */
 
-const ENV_REF_SOURCE = String.raw`\$\{env:([a-z0-9][a-z0-9-]*)\/([A-Za-z_][A-Za-z0-9_]*)\}`;
+const ENV_REF_SOURCE = String.raw`\$\{env:([a-z0-9][a-z0-9-]*)/([A-Za-z_][A-Za-z0-9_]*)\}`;
 const ENV_REF_TEST = new RegExp(ENV_REF_SOURCE);
 
 /** 检查字符串是否包含 `${env:<slug>/<KEY>}` 引用（无状态，不共享 lastIndex） */
