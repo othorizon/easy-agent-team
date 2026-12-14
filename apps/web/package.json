@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "echo \"(web 暂无测试)\""
+    "test": "node scripts/check-conventions.mjs"
   },
   "dependencies": {
     "@eat/shared": "workspace:*",

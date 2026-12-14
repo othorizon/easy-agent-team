@@ -65,6 +65,9 @@ jobs:
       - name: Typecheck all packages
         run: pnpm typecheck
 
+      - name: Check web UI conventions
+        run: pnpm --filter @eat/web test
+
   test-cli:
     name: Test CLI
     runs-on: ubuntu-latest
