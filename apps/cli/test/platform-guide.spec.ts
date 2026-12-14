@@ -30,6 +30,10 @@ function collectCliText(cmd: Command, trail: string[] = []): Array<{ path: strin
   const path = [...trail, cmd.name()].join(' ');
   const rows = [
     { path, text: cmd.description() },
+    ...(cmd.summary() ? [{ path: `${path} (summary)`, text: cmd.summary() }] : []),
+    ...cmd.registeredArguments
+      .filter((arg) => arg.description)
+      .map((arg) => ({ path: `${path} <${arg.name()}>`, text: arg.description })),
     ...cmd.options.map((opt) => ({ path: `${path} ${opt.flags}`, text: opt.description })),
   ];
   for (const sub of cmd.commands) rows.push(...collectCliText(sub, [...trail, cmd.name()]));
@@ -72,6 +76,37 @@ function extractSwitchCases(filePath: string, switchExpr: string): string[] {
   return cases;
 }
 
+/** Truncate a single `eat ...` shell invocation before trailing pipes, chains, or inline comments. */
+function truncateAtShellBoundary(command: string): string {
+  let quote: string | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote) {
+      if (ch === '\\' && quote === '"') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === ';' || (ch === '#' && (i === 0 || /\s/.test(command[i - 1])))) {
+      return command.slice(0, i).trim();
+    }
+    if ((ch === '&' && command[i + 1] === '&') || (ch === '|' && command[i + 1] === '|')) {
+      return command.slice(0, i).trim();
+    }
+    // Single `|` surrounded by whitespace is a shell pipe (unlike `read|write` inside placeholders).
+    if (ch === '|' && /\s/.test(command[i - 1] ?? '') && /\s/.test(command[i + 1] ?? '')) {
+      return command.slice(0, i).trim();
+    }
+  }
+  return command.trim();
+}
+
 /** Extract `eat ...` CLI commands from both inline backticks and fenced shell code blocks. */
 function extractEatCommands(markdown: string): string[] {
   const commands: string[] = [];
@@ -81,12 +116,12 @@ function extractEatCommands(markdown: string): string[] {
     const joined = m[1].replace(/\\\r?\n\s*/g, ' ');
     for (const rawLine of joined.split(/\r?\n/)) {
       const line = rawLine.trim();
-      if (line.startsWith('eat ')) commands.push(line);
+      if (line.startsWith('eat ')) commands.push(truncateAtShellBoundary(line));
     }
   }
   const withoutFences = markdown.replace(/```[\s\S]*?```/g, '');
   for (const m of withoutFences.matchAll(/`(eat [^`\n]+)`/g)) {
-    commands.push(m[1]);
+    commands.push(truncateAtShellBoundary(m[1]));
   }
   return commands;
 }

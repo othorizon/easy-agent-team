@@ -7,8 +7,10 @@ const webRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const srcRoot = join(webRoot, 'src');
 
 const BROWSER_DIALOGS = new Set(['confirm', 'alert', 'prompt']);
-// `<iframe title="...">` is a required accessibility label, not a hover tooltip.
-const ALLOWED_NATIVE_TITLE_TAGS = new Set(['iframe']);
+const GLOBAL_DIALOG_RECEIVERS = new Set(['window', 'globalThis', 'self']);
+const ISO_SLICE_METHODS = new Set(['slice', 'substring', 'split']);
+// `<iframe title="...">` is a required accessibility label and `<abbr title="...">` carries semantic expansion.
+const ALLOWED_NATIVE_TITLE_TAGS = new Set(['iframe', 'abbr']);
 
 function collectFiles(dir) {
   const out = [];
@@ -30,6 +32,35 @@ function lineOf(sf, node) {
   return sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
 }
 
+function collectBindingNames(binding, out) {
+  if (ts.isIdentifier(binding)) {
+    out.add(binding.text);
+  } else if (ts.isObjectBindingPattern(binding) || ts.isArrayBindingPattern(binding)) {
+    for (const el of binding.elements) {
+      if (ts.isBindingElement(el)) collectBindingNames(el.name, out);
+    }
+  }
+}
+
+/** Collect identifier names declared/imported locally so e.g. `const confirm = useConfirm()` is not flagged. */
+function collectDeclaredNames(sf) {
+  const names = new Set();
+  const walk = (node) => {
+    if (ts.isVariableDeclaration(node) || ts.isParameter(node)) {
+      collectBindingNames(node.name, names);
+    } else if (ts.isFunctionDeclaration(node) && node.name) {
+      names.add(node.name.text);
+    } else if (ts.isImportClause(node) && node.name) {
+      names.add(node.name.text);
+    } else if (ts.isImportSpecifier(node) || ts.isNamespaceImport(node)) {
+      names.add(node.name.text);
+    }
+    ts.forEachChild(node, walk);
+  };
+  walk(sf);
+  return names;
+}
+
 const violations = [];
 const files = collectFiles(srcRoot).sort();
 
@@ -38,6 +69,7 @@ for (const file of files) {
   const scriptKind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKind);
   const rel = relative(webRoot, file);
+  const declaredNames = collectDeclaredNames(sf);
 
   const visit = (node) => {
     // [no-native-html-title]
@@ -59,8 +91,8 @@ for (const file of files) {
     if (ts.isCallExpression(node)) {
       const callee = unwrapParens(node.expression);
 
-      // [no-iso-slice-time]: *.toISOString().slice(...)
-      if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'slice') {
+      // [no-iso-slice-time]: *.toISOString().slice/substring/split(...)
+      if (ts.isPropertyAccessExpression(callee) && ISO_SLICE_METHODS.has(callee.name.text)) {
         const receiver = unwrapParens(callee.expression);
         if (
           ts.isCallExpression(receiver) &&
@@ -68,20 +100,29 @@ for (const file of files) {
           receiver.expression.name.text === 'toISOString'
         ) {
           violations.push(
-            `${rel}:${lineOf(sf, node)} [no-iso-slice-time] Do not slice ISO strings to format timestamps (renders UTC instead of local time). Fix: use \`formatDateTime()\` from \`lib/format\` (决策 49).`,
+            `${rel}:${lineOf(sf, node)} [no-iso-slice-time] Do not slice/split ISO strings to format timestamps (renders UTC instead of local time). Fix: use \`formatDateTime()\` from \`lib/format\` (决策 49).`,
           );
         }
       }
 
-      // [no-browser-dialogs]: confirm()/alert()/prompt() or window|globalThis.<dialog>()
-      const isGlobalDialog =
+      // [no-browser-dialogs]: confirm()/alert()/prompt() or window|globalThis|self.<dialog>()
+      const isGlobalPropDialog =
         ts.isPropertyAccessExpression(callee) &&
         ts.isIdentifier(callee.expression) &&
-        (callee.expression.text === 'window' || callee.expression.text === 'globalThis') &&
+        GLOBAL_DIALOG_RECEIVERS.has(callee.expression.text) &&
         BROWSER_DIALOGS.has(callee.name.text);
-      const isBareDialog = ts.isIdentifier(callee) && BROWSER_DIALOGS.has(callee.text);
+      const isGlobalBracketDialog =
+        ts.isElementAccessExpression(callee) &&
+        ts.isIdentifier(callee.expression) &&
+        GLOBAL_DIALOG_RECEIVERS.has(callee.expression.text) &&
+        callee.argumentExpression &&
+        (ts.isStringLiteral(callee.argumentExpression) ||
+          ts.isNoSubstitutionTemplateLiteral(callee.argumentExpression)) &&
+        BROWSER_DIALOGS.has(callee.argumentExpression.text);
+      const isBareDialog =
+        ts.isIdentifier(callee) && BROWSER_DIALOGS.has(callee.text) && !declaredNames.has(callee.text);
 
-      if (isGlobalDialog || isBareDialog) {
+      if (isGlobalPropDialog || isGlobalBracketDialog || isBareDialog) {
         violations.push(
           `${rel}:${lineOf(sf, node)} [no-browser-dialogs] Do not use blocking browser dialogs. Fix: use \`<Confirm>\` from \`components/confirm\` or \`toast\` from \`sonner\`.`,
         );

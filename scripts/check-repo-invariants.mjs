@@ -9,7 +9,13 @@ const errors = [];
 function checkDrizzleMigrations() {
   const drizzleDir = join(repoRoot, 'apps/server/drizzle');
   const journalPath = join(drizzleDir, 'meta/_journal.json');
-  const journal = JSON.parse(readFileSync(journalPath, 'utf8'));
+  let journal;
+  try {
+    journal = JSON.parse(readFileSync(journalPath, 'utf8'));
+  } catch (err) {
+    errors.push(`drizzle: failed to read/parse meta/_journal.json: ${err instanceof Error ? err.message : String(err)}`);
+    return 0;
+  }
 
   if (!Array.isArray(journal.entries) || journal.entries.length === 0) {
     errors.push('drizzle: meta/_journal.json has no migration entries.');
@@ -76,19 +82,21 @@ function checkDrizzleMigrations() {
 
 function normalizeDockerfileFromBuilder(content) {
   const lines = content.split(/\r?\n/);
-  const builderIdx = lines.findIndex((line) => /^FROM\s+\S+\s+AS\s+builder\b/i.test(line.trim()));
+  const builderStageRe = /^FROM\s+(?:--\S+\s+)*\S+\s+AS\s+builder\b/i;
+  const runtimeStageRe = /^FROM\s+(?:--\S+\s+)*\S+$/i;
+  const builderIdx = lines.findIndex((line) => builderStageRe.test(line.trim()));
   if (builderIdx === -1) return null;
 
   const out = [];
   for (let i = builderIdx; i < lines.length; i++) {
     const trimmed = lines[i].trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
-    if (/^ENV\s+TZ=/.test(trimmed)) continue;
-    if (/^FROM\s+\S+\s+AS\s+builder\b/i.test(trimmed)) {
+    if (/^ENV\s+TZ=/i.test(trimmed)) continue;
+    if (builderStageRe.test(trimmed)) {
       out.push('FROM <builder-base> AS builder');
       continue;
     }
-    if (/^FROM\s+\S+$/i.test(trimmed)) {
+    if (runtimeStageRe.test(trimmed)) {
       out.push('FROM <runtime-base>');
       continue;
     }
@@ -134,11 +142,29 @@ function walkScripts(dir, matchExt, out = []) {
   return out;
 }
 
+/** Prefer `git ls-files` so gitignored local artifacts (e.g. data/static-sites/, .scratch/) are never scanned. */
+function listRepoFilesByExt(ext) {
+  try {
+    const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', `--`, `*${ext}`], {
+      cwd: repoRoot,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).toString('utf8');
+    return out
+      .split('\0')
+      .filter(Boolean)
+      .map((rel) => join(repoRoot, rel))
+      .filter((full) => existsSync(full))
+      .sort();
+  } catch {
+    return walkScripts(repoRoot, (name) => name.endsWith(ext)).sort();
+  }
+}
+
 function checkShellScripts() {
-  const shFiles = walkScripts(repoRoot, (name) => name.endsWith('.sh')).sort();
+  const shFiles = listRepoFilesByExt('.sh');
   for (const file of shFiles) {
     const firstLine = readFileSync(file, 'utf8').split(/\r?\n/, 1)[0] ?? '';
-    const shellBin = /\/sh\b/.test(firstLine) && !/bash/.test(firstLine) ? 'sh' : 'bash';
+    const shellBin = /^#!.*\b(?:env\s+)?sh\b/.test(firstLine) && !/\bbash\b/.test(firstLine) ? 'sh' : 'bash';
     try {
       execFileSync(shellBin, ['-n', file], { stdio: 'pipe' });
     } catch (err) {
@@ -150,7 +176,7 @@ function checkShellScripts() {
 }
 
 function checkPythonScripts() {
-  const pyFiles = walkScripts(repoRoot, (name) => name.endsWith('.py')).sort();
+  const pyFiles = listRepoFilesByExt('.py');
   if (pyFiles.length === 0) return 0;
   try {
     execFileSync(
@@ -158,7 +184,7 @@ function checkPythonScripts() {
       [
         '-B',
         '-c',
-        'import ast, sys\nfor p in sys.argv[1:]:\n    ast.parse(open(p, encoding="utf-8").read(), filename=p)\n',
+        'import ast, sys\nfor p in sys.argv[1:]:\n    with open(p, encoding="utf-8") as f:\n        ast.parse(f.read(), filename=p)\n',
         ...pyFiles,
       ],
       { stdio: 'pipe' },
@@ -175,7 +201,7 @@ function checkPythonScripts() {
 }
 
 function checkMjsScripts() {
-  const mjsFiles = walkScripts(repoRoot, (name) => name.endsWith('.mjs')).sort();
+  const mjsFiles = listRepoFilesByExt('.mjs');
   for (const file of mjsFiles) {
     try {
       execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
