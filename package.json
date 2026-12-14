@@ -15,6 +15,7 @@
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
+    "check:repo": "node scripts/check-repo-invariants.mjs",
     "dev:server": "pnpm --filter @eat/server dev",
     "dev:web": "pnpm --filter @eat/web dev",
     "db:migrate": "pnpm --filter @eat/server db:migrate",
